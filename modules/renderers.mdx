@@ -1,0 +1,121 @@
+---
+title: "Robosuite Rendering: MuJoCo and NVIDIA Isaac Sim Options"
+description: "Robosuite supports MuJoCo's OpenGL renderer for fast RL training and NVIDIA Isaac Sim for photorealistic ray-traced and path-traced offline rendering."
+---
+
+Renderers in robosuite serve two purposes: they display the simulation state for human inspection, and they generate image-based observations (RGB, depth, segmentation) that are returned to the agent. You can run robosuite in headless mode with no renderer at all, use the fast MuJoCo OpenGL renderer for training, or switch to NVIDIA Isaac Sim for photorealistic offline rendering.
+
+## Vision modalities
+
+All renderers that support camera observations can produce the following image types, configured at environment creation:
+
+| Modality | Key suffix | Shape | How to enable |
+|---|---|---|---|
+| RGB | `_image` | `(H, W, 3)` | `use_camera_obs=True` |
+| Depth | `_depth` | `(H, W)` | `camera_depths=True` |
+| Segmentation | `_segmentation_{class\|instance\|element}` | `(H, W)` | `camera_segmentations="instance"` |
+
+## MuJoCo default renderer
+
+The MuJoCo renderer uses OpenGL and is the default for all robosuite environments. It is fast enough for real-time training and on-screen visualization.
+
+```python
+import robosuite
+
+env = robosuite.make(
+    "Lift",
+    robots="Panda",
+    has_renderer=True,              # on-screen viewer
+    render_camera="frontview",
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+)
+```
+
+For off-screen rendering (image observations without a visible window), set `has_renderer=False` and `has_offscreen_renderer=True`.
+
+The rendered frames can be displayed using OpenCV:
+
+```python
+import cv2
+
+obs = env.reset()
+frame = obs["agentview_image"]
+cv2.imshow("agentview", frame)
+cv2.waitKey(1)
+```
+
+## Isaac Sim rendering
+
+<Warning>
+Isaac Sim rendering is only available on **Linux** or **Windows**. macOS is not supported.
+</Warning>
+
+Robosuite integrates with NVIDIA Isaac Sim to produce photorealistic renders for offline data collection and visualization. Two rendering modes are available:
+
+<Tabs>
+  <Tab title="Ray tracing">
+    Ray tracing produces high-quality renders in near-real time. It is suitable for collecting demonstration datasets with realistic lighting and materials.
+
+    - **Renderer flag**: `RayTracedLighting`
+    - **Estimated FPS** (RTX 4090, Lift task): ~58
+  </Tab>
+  <Tab title="Path tracing">
+    Path tracing produces the highest visual fidelity but is significantly slower. Use it for offline rendering where quality matters more than speed.
+
+    - **Renderer flag**: `PathTracing`
+    - **Estimated FPS** (RTX 4090, Lift task, 64 spp): ~2.8
+  </Tab>
+</Tabs>
+
+To install Isaac Sim, follow the [Isaac Lab pip installation guide](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/pip_installation.html). Install both Isaac Sim and Isaac Lab.
+
+## Rendering speed comparison
+
+The table below shows estimated frames per second for the `Lift` task on an NVIDIA GeForce RTX 4090. Actual speed varies with scene complexity, samples per pixel (spp), and max bounces.
+
+| Renderer | Estimated FPS |
+|---|---|
+| MuJoCo | 3500 |
+| Ray tracing | 58 |
+| Path tracing (64 spp) | 2.8 |
+
+## Rendering existing datasets with Isaac
+
+Use `robosuite/scripts/render_dataset_with_omniverse.py` to re-render previously collected HDF5 demonstrations using Isaac Sim:
+
+```bash
+python robosuite/scripts/render_dataset_with_omniverse.py \
+  --dataset /path/to/demo.hdf5 \
+  --ds_format robosuite \
+  --episode 1 \
+  --camera agentview frontview \
+  --width 1920 \
+  --height 1080 \
+  --renderer RayTracedLighting \
+  --save_video \
+  --hide_sites \
+  --rgb \
+  --normals
+```
+
+### Script arguments
+
+| Argument | Description |
+|---|---|
+| `--dataset` | Path to the HDF5 dataset |
+| `--ds_format` | Dataset format: `robosuite` or `robomimic` |
+| `--episode` | Episode index to render. Omit to render all episodes |
+| `--output_directory` | Directory for rendered outputs and USD files |
+| `--cameras` | Space-separated list of robosuite camera names |
+| `--width` / `--height` | Output resolution |
+| `--renderer` | `RayTracedLighting` or `PathTracing` |
+| `--save_video` | Save output as a video file |
+| `--online` | Enable online rendering without saving the USD scene |
+| `--skip_frames` | Render every nth frame |
+| `--hide_sites` | Hide all MuJoCo sites from the render |
+| `--rgb` | Render RGB modality (default if no modality is specified) |
+| `--normals` | Render surface normals |
+| `--semantic_segmentation` | Render semantic segmentation |
+| `--reload_model` | Reload the model from the MuJoCo XML |
+| `--keep_models` | List of model names to retain from the original XML |

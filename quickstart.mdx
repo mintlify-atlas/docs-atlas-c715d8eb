@@ -1,80 +1,181 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: Run Your First Robot Learning Simulation"
+description: "Run your first robosuite simulation, understand the suite.make() API, and learn the step loop, observation types, and key configuration options."
 ---
 
-## Get started in three steps
+This page walks you through creating a robosuite environment, running a basic policy loop, and understanding the observations and return values you'll work with in every experiment. If you haven't installed robosuite yet, start with the [installation guide](/installation).
 
-Get your documentation site running locally and make your first customization.
+<Note>
+  **Mac users:** To use the default `mjviewer` renderer, prepend `mj` to every `python` command in this guide: `mjpython your_script.py`
+</Note>
 
-### Step 1: Set up your local environment
+## Minimal working example
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+The following script creates a simulated Lift task with a Panda arm, runs 1000 random actions, and renders each frame on screen. This is the simplest complete simulation loop in robosuite.
 
-### Step 2: Deploy your changes
+```python
+import numpy as np
+import robosuite as suite
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+# create environment instance
+env = suite.make(
+    env_name="Lift",        # try with other tasks like "Stack" and "Door"
+    robots="Panda",         # try with other robots like "Sawyer" and "Jaco"
+    has_renderer=True,
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+)
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+# reset the environment
+env.reset()
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+for i in range(1000):
+    action = np.random.randn(*env.action_spec[0].shape) * 0.1
+    obs, reward, done, info = env.step(action)  # take action in the environment
+    env.render()                                 # render on display
+```
 
-### Step 3: Go live
+## The `suite.make()` function
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+`suite.make()` is the primary entry point for instantiating any robosuite environment. It accepts the environment name and forwards all remaining keyword arguments to the environment constructor.
+
+<ParamField path="env_name" type="string" required>
+  Name of the environment to create. Built-in options include `"Lift"`, `"Stack"`, `"Door"`, `"Wipe"`, `"PickPlace"`, `"NutAssembly"`, `"ToolHang"`, `"TwoArmLift"`, `"TwoArmPegInHole"`, `"TwoArmHandover"`, and `"TwoArmTransport"`.
+</ParamField>
+
+<ParamField path="robots" type="string | string[]" required>
+  Robot model name or list of names. Single-arm tasks take one robot (e.g. `"Panda"`, `"Sawyer"`, `"UR5e"`, `"Jaco"`). Two-arm tasks take two robots or a bimanual model like `"Baxter"`.
+</ParamField>
+
+<ParamField path="has_renderer" type="boolean" default="False">
+  Enable the on-screen `mjviewer` renderer. Set to `True` for interactive visualization during development.
+</ParamField>
+
+<ParamField path="has_offscreen_renderer" type="boolean" default="True">
+  Enable off-screen rendering. Required when `use_camera_obs=True`. Set to `False` when using the on-screen renderer to avoid allocating an unnecessary second renderer.
+</ParamField>
+
+<ParamField path="use_camera_obs" type="boolean" default="True">
+  Include rendered camera images in every observation. Requires `has_offscreen_renderer=True`.
+</ParamField>
+
+<ParamField path="control_freq" type="number" default="20">
+  Control frequency in Hz. Determines how many times per second the environment accepts an action. Lower values mean each action spans more simulation timesteps.
+</ParamField>
+
+<ParamField path="horizon" type="number" default="1000">
+  Maximum number of timesteps per episode before `done` is set to `True`.
+</ParamField>
+
+<ParamField path="ignore_done" type="boolean" default="False">
+  If `True`, the episode never terminates due to the horizon. Useful for continuous collection and visualization.
+</ParamField>
+
+<ParamField path="reward_shaping" type="boolean" default="False">
+  Use dense reward shaping instead of sparse rewards. When `False`, the environment returns a sparse reward (1.0 on task success, 0.0 otherwise).
+</ParamField>
+
+## The policy loop
+
+Every robosuite environment follows the standard gym-style interface. After calling `env.reset()` to start an episode, you call `env.step(action)` repeatedly until the episode ends.
+
+```python
+import numpy as np
+import robosuite as suite
+
+env = suite.make(
+    env_name="Lift",
+    robots="Panda",
+    has_renderer=True,
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+    control_freq=20,
+    horizon=1000,
+)
+
+obs = env.reset()
+
+while True:
+    action = np.random.randn(*env.action_spec[0].shape) * 0.1
+    obs, reward, done, info = env.step(action)
+    env.render()
+
+    if done:
+        obs = env.reset()
+```
+
+### What `env.step()` returns
+
+`env.step(action)` returns a four-tuple `(obs, reward, done, info)`:
+
+| Value | Type | Description |
+| --- | --- | --- |
+| `obs` | `OrderedDict` | Named observation arrays, e.g. `obs["robot0_eef_pos"]` |
+| `reward` | `float` | Immediate reward for the current timestep |
+| `done` | `bool` | `True` when the episode has ended (horizon reached or task succeeded) |
+| `info` | `dict` | Additional metadata such as task success flags |
+
+The `action` input must match the shape given by `env.action_spec[0].shape`. For a Panda arm with the default OSC controller this is typically a 7-dimensional vector.
+
+## Observation types
+
+Robosuite provides three categories of observations. Which ones appear in `obs` depends on how you configure `suite.make()`.
+
+### Proprioceptive state
+
+Always available. Contains joint positions, velocities, end-effector pose, and gripper state for each robot. Example keys for a single Panda:
+
+```python
+obs["robot0_joint_pos"]        # joint positions (7,)
+obs["robot0_joint_vel"]        # joint velocities (7,)
+obs["robot0_eef_pos"]          # end-effector position (3,)
+obs["robot0_eef_quat"]         # end-effector orientation (4,)
+obs["robot0_gripper_qpos"]     # gripper joint positions (2,)
+```
+
+### Object state
+
+Available when the environment exposes object ground-truth state (enabled by default). Contains object positions, orientations, and task-specific quantities:
+
+```python
+obs["cube_pos"]   # object position (3,)
+obs["cube_quat"]  # object orientation (4,)
+```
+
+### Camera images
+
+Available when `use_camera_obs=True` and `has_offscreen_renderer=True`. Returns rendered RGB (and optionally depth) arrays for each configured camera:
+
+```python
+env = suite.make(
+    env_name="Lift",
+    robots="Panda",
+    has_renderer=False,
+    has_offscreen_renderer=True,
+    use_camera_obs=True,
+    camera_names=["agentview", "robot0_eye_in_hand"],
+    camera_heights=84,
+    camera_widths=84,
+)
+
+obs = env.reset()
+# obs["agentview_image"]           shape (84, 84, 3), uint8
+# obs["robot0_eye_in_hand_image"]  shape (84, 84, 3), uint8
+```
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Environments" icon="cube" href="/modules/environments">
+    Explore all 11 built-in manipulation tasks and their reward functions.
+  </Card>
+  <Card title="Robots" icon="robot" href="/modules/robots">
+    Browse available robot models and gripper configurations.
+  </Card>
+  <Card title="Controllers" icon="sliders" href="/modules/controllers">
+    Configure OSC, joint-space, IK, and whole-body controllers.
+  </Card>
+  <Card title="Demos" icon="play" href="/demos">
+    Run interactive demo scripts that showcase teleoperation and rendering.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

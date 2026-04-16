@@ -1,0 +1,287 @@
+---
+title: "RobotModel and GripperModel API Reference"
+description: "API reference for RobotModel, ManipulatorModel, GripperModel, and RobotBaseModel — the building blocks for robot definitions in robosuite."
+---
+
+Every robot in robosuite is represented as a Python model object that wraps an MJCF XML file and exposes a consistent API for attaching grippers, setting joint attributes, and positioning the robot in an arena. `RobotModel` is the base class; `ManipulatorModel` extends it with gripper support; `GripperModel` represents the end-effector independently; and `RobotBaseModel` variants (`RethinkMount`, `OmronMobileBase`, `Spot`, and others) attach to the robot's root body.
+
+## RobotModel
+
+`RobotModel` is the base class for all robot models. It reads kinematics and actuator definitions from a robot XML file and provides methods for positioning the robot in a scene and adjusting joint attributes.
+
+```python
+from robosuite.models.robots import RobotModel, create_robot
+
+# Instantiate by name (preferred)
+panda = create_robot("Panda", idn=0)
+
+# Or instantiate directly
+from robosuite.models.robots.manipulators import Panda
+panda = Panda(idn=0)
+```
+
+<ParamField path="fname" type="str" required>
+  Path to the robot's MJCF XML file. Passed automatically by each concrete robot class.
+</ParamField>
+
+<ParamField path="idn" type="int | str" default="0">
+  Unique identifier for this robot instance. Used as a naming prefix (`robot{idn}_`) to avoid collisions when multiple robots exist in the same scene.
+</ParamField>
+
+### Key properties
+
+<ResponseField name="dof" type="int">
+  Number of degrees of freedom (joints) for the robot arm. Determined from the number of actuated joints in the XML.
+</ResponseField>
+
+<ResponseField name="default_base" type="str">
+  Name of the default `RobotBaseModel` to attach. For example, `"RethinkMount"` for Panda.
+</ResponseField>
+
+<ResponseField name="default_controller_config" type="dict[str, str]">
+  Maps arm names to controller config names. For example, `{"right": "default_panda"}`. The config name resolves to a JSON file in `controllers/config/`.
+</ResponseField>
+
+<ResponseField name="init_qpos" type="np.ndarray">
+  Default rest joint positions for the robot arm. Panda's default is:
+
+  ```python
+  np.array([0, np.pi / 16.0, 0.00, -np.pi / 2.0 - np.pi / 3.0, 0.00, np.pi - 0.2, np.pi / 4])
+  ```
+</ResponseField>
+
+<ResponseField name="cameras" type="list[str]">
+  Camera names extracted from the robot's `worldbody` element. Updated whenever a gripper or base is merged.
+</ResponseField>
+
+### Key methods
+
+<ResponseField name="set_base_xpos(pos)" type="method">
+  Places the robot so its base sits at position `pos`. Accounts for the robot's `bottom_offset`.
+
+  ```python
+  panda.set_base_xpos(np.array([-0.5, 0, 0.8]))
+  ```
+</ResponseField>
+
+<ResponseField name="set_base_ori(rot)" type="method">
+  Rotates the robot from its default orientation. Accepts `(roll, pitch, yaw)` Euler angles in radians.
+</ResponseField>
+
+<ResponseField name="set_joint_attribute(attrib, values, force)" type="method">
+  Sets a named joint attribute (e.g. `"damping"`, `"frictionloss"`, `"armature"`) for all joints. `values` must have one entry per DOF.
+
+  ```python
+  import numpy as np
+  panda.set_joint_attribute(attrib="damping", values=np.full(panda.dof, 0.1))
+  ```
+</ResponseField>
+
+<ResponseField name="add_base(base)" type="method">
+  Attaches a `RobotBaseModel` instance to the robot. Dispatches to `add_mount()`, `add_mobile_base()`, or `add_leg_base()` based on the base type.
+
+  ```python
+  from robosuite.models.bases import RethinkMount
+  panda.add_base(RethinkMount(idn=0))
+  ```
+</ResponseField>
+
+## ManipulatorModel
+
+`ManipulatorModel` extends `RobotModel` and represents an arm-equipped robot that can hold a gripper at its end effector. All single-arm and bimanual robot classes (Panda, UR5e, Sawyer, Baxter, etc.) inherit from this class.
+
+```python
+from robosuite.models.robots.manipulators import ManipulatorModel
+```
+
+### Additional properties
+
+<ResponseField name="eef_name" type="dict[str, str]">
+  Prefix-adjusted end-effector body names. For single-arm robots: `{"right": "robot0_right_hand"}`. For bimanual robots (Baxter): `{"right": "robot0_right_hand", "left": "robot0_left_hand"}`.
+</ResponseField>
+
+<ResponseField name="default_gripper" type="dict[str, str]">
+  Maps arm names to default gripper class names. For example, Panda returns `{"right": "PandaGripper"}`.
+</ResponseField>
+
+<ResponseField name="arm_type" type="str">
+  Either `"single"` or `"bimanual"`. Governs how grippers and controller configs are applied.
+</ResponseField>
+
+<ResponseField name="grippers" type="OrderedDict">
+  Maps end-effector body names to their attached `GripperModel` instances. Populated by `add_gripper()`.
+</ResponseField>
+
+### add_gripper()
+
+```python
+from robosuite.models.grippers import gripper_factory
+
+gripper = gripper_factory("PandaGripper", idn=0)
+panda.add_gripper(gripper, arm_name="robot0_right_hand")
+```
+
+<ParamField path="gripper" type="GripperModel" required>
+  A `GripperModel` instance to attach. Typically created with `gripper_factory()`.
+</ParamField>
+
+<ParamField path="arm_name" type="str | None" default="None">
+  Name of the end-effector body to attach the gripper to. If `None`, attaches to all `eef_name` bodies.
+</ParamField>
+
+## All robot model classes
+
+All of the following classes can be imported from `robosuite.models.robots` or instantiated by name via `create_robot()`.
+
+<AccordionGroup>
+  <Accordion title="Single-arm manipulators">
+    | Class | Robot |
+    |---|---|
+    | `Panda` | Franka Panda 7-DOF arm |
+    | `Sawyer` | Rethink Sawyer 7-DOF arm |
+    | `UR5e` | Universal Robots UR5e 6-DOF arm |
+    | `IIWA` | KUKA LBR iiwa 7-DOF arm |
+    | `Kinova3` | Kinova Gen3 7-DOF arm |
+    | `Jaco` | Kinova Jaco 6-DOF arm |
+    | `XArm7` | UFactory xArm7 7-DOF arm |
+  </Accordion>
+
+  <Accordion title="Bimanual and mobile robots">
+    | Class | Robot |
+    |---|---|
+    | `Baxter` | Rethink Baxter dual-arm robot |
+    | `SpotArm` | Boston Dynamics Spot with arm |
+    | `Tiago` | PAL Robotics TIAGo mobile manipulator |
+    | `GR1` | Fourier GR1 full humanoid |
+    | `GR1FixedLowerBody` | GR1 with fixed lower body |
+    | `GR1ArmsOnly` | GR1 arms only variant |
+    | `GR1FloatingBody` | GR1 floating body variant |
+  </Accordion>
+</AccordionGroup>
+
+## GripperModel
+
+`GripperModel` wraps a gripper XML file and exposes the gripper's DOF, initial joint positions, and important sites for grasping. Use `gripper_factory()` rather than instantiating `GripperModel` subclasses directly.
+
+### gripper_factory()
+
+```python
+from robosuite.models.grippers import gripper_factory
+
+gripper = gripper_factory("PandaGripper", idn=0)
+```
+
+<ParamField path="name" type="str | None" required>
+  Name of the gripper class to instantiate. Pass `None` to get a `NullGripper` (no gripper). Must be one of the keys in `GRIPPER_MAPPING`.
+</ParamField>
+
+<ParamField path="idn" type="int | str" default="0">
+  Unique identifier for this gripper instance. Becomes part of the naming prefix `gripper{idn}_`.
+</ParamField>
+
+### Key properties
+
+<ResponseField name="dof" type="int">
+  Number of actuated DOF for the gripper (length of the actuator list).
+</ResponseField>
+
+<ResponseField name="init_qpos" type="np.ndarray">
+  Default open (rest) joint positions for the gripper.
+</ResponseField>
+
+<ResponseField name="speed" type="float">
+  How quickly the gripper opens and closes. Defaults to `0.0`; overridden in concrete subclasses.
+</ResponseField>
+
+### ALL_GRIPPERS
+
+`ALL_GRIPPERS` is a dict-keys view of the full gripper registry. Pass any of these strings to `gripper_factory()`.
+
+```python
+from robosuite.models.grippers import ALL_GRIPPERS
+print(list(ALL_GRIPPERS))
+# ['RethinkGripper', 'PandaGripper', 'JacoThreeFingerGripper',
+#  'JacoThreeFingerDexterousGripper', 'WipingGripper', 'Robotiq85Gripper',
+#  'Robotiq140Gripper', 'RobotiqThreeFingerGripper', 'RobotiqThreeFingerDexterousGripper',
+#  'BDGripper', 'InspireLeftHand', 'InspireRightHand',
+#  'FourierLeftHand', 'FourierRightHand', 'XArm7Gripper', None]
+```
+
+<Note>
+Passing `None` to `gripper_factory()` returns a `NullGripper` — useful when you want a robot without any end-effector attached.
+</Note>
+
+### Registering a custom gripper
+
+```python
+from robosuite.models.grippers import register_gripper, GripperModel
+
+@register_gripper
+class MyCustomGripper(GripperModel):
+    def __init__(self, idn=0):
+        super().__init__("path/to/my_gripper.xml", idn=idn)
+
+    @property
+    def init_qpos(self):
+        return np.array([0.0, 0.0])
+
+    def format_action(self, action):
+        return action
+```
+
+## RobotBaseModel types
+
+A `RobotBaseModel` is attached to a robot's root body and defines the mounting structure. Robosuite ships several base types across three categories.
+
+<AccordionGroup>
+  <Accordion title="MountModel (stationary mounts)">
+    | Class | Description |
+    |---|---|
+    | `RethinkMount` | Standard Rethink-style pedestal mount. Default for Panda, Sawyer, UR5e, IIWA. |
+    | `RethinkMinimalMount` | Minimal version of the Rethink mount with less visual geometry. |
+    | `NullMount` | Empty mount — robot is placed directly at the world origin. |
+  </Accordion>
+
+  <Accordion title="MobileBaseModel (wheeled platforms)">
+    | Class | Description |
+    |---|---|
+    | `OmronMobileBase` | Omron mobile robot base with holonomic drive. Used with Tiago. |
+    | `NullMobileBase` | Placeholder mobile base with no geometry or actuation. |
+    | `NoActuationBase` | Mobile base with geometry but no actuators. |
+  </Accordion>
+
+  <Accordion title="LegBaseModel (legged platforms)">
+    | Class | Description |
+    |---|---|
+    | `Spot` | Boston Dynamics Spot quadruped base. |
+    | `SpotFloating` | Spot base with a free-floating joint for sim stability. |
+    | `FloatingLeggedBase` | Generic floating legged base. |
+    | `NullBase` | Null legged base with no geometry. |
+  </Accordion>
+</AccordionGroup>
+
+## Full example: Panda with PandaGripper
+
+The following example builds a Panda robot model, attaches a gripper, and places it relative to a table arena — the same pattern robosuite's built-in environments use internally.
+
+```python
+import numpy as np
+from robosuite.models.robots.manipulators import Panda
+from robosuite.models.grippers import gripper_factory
+
+# Create the robot model
+robot = Panda(idn=0)
+
+# Attach the default gripper
+gripper = gripper_factory("PandaGripper", idn=0)
+robot.add_gripper(gripper, arm_name="robot0_right_hand")
+
+# Position the robot relative to a 0.8 m table
+table_length = 0.8
+offset = robot.base_xpos_offset["table"](table_length)
+robot.set_base_xpos(np.array(offset))
+
+print(f"Robot DOF: {robot.dof}")
+print(f"Init qpos: {robot.init_qpos}")
+print(f"Controller config: {robot.default_controller_config}")
+```

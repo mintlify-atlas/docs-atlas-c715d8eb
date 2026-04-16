@@ -1,0 +1,164 @@
+---
+title: "Install Robosuite: Pip, Source, and Windows Setup Guide"
+description: "Install robosuite on macOS, Linux, or Windows using pip or source. Covers base requirements, optional extras, and platform-specific troubleshooting."
+---
+
+Robosuite requires Python 3 and the [MuJoCo](https://github.com/deepmind/mujoco) physics engine. It runs on macOS and Linux with full support, and on Windows with some manual setup steps. You can install robosuite via pip for a stable release, or from source if you want the latest code or plan to build custom features. To avoid conflicts with system packages, use a virtual environment or a [Conda](https://www.anaconda.com/) environment before installing.
+
+## Installation methods
+
+<Tabs>
+  <Tab title="pip">
+    Install the latest stable release from PyPI.
+
+    <Steps>
+      <Step title="Create a virtual environment">
+        Using Conda:
+
+        ```bash
+        conda create -n robosuite python=3.10
+        conda activate robosuite
+        ```
+
+        Or using `virtualenv`:
+
+        ```bash
+        virtualenv -p python3 venv && source venv/bin/activate
+        ```
+      </Step>
+      <Step title="Install robosuite">
+        ```bash
+        pip install robosuite
+        ```
+      </Step>
+      <Step title="Verify the installation">
+        ```bash
+        python -m robosuite.demos.demo_random_action
+        ```
+
+        <Warning>
+          **Mac users:** To use the default `mjviewer` renderer, prepend `mj` to the Python command: `mjpython -m robosuite.demos.demo_random_action`
+        </Warning>
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Source">
+    Install from source to get the latest code and make local modifications.
+
+    <Steps>
+      <Step title="Create a virtual environment">
+        Using Conda:
+
+        ```bash
+        conda create -n robosuite python=3.10
+        conda activate robosuite
+        ```
+
+        Or using `virtualenv`:
+
+        ```bash
+        virtualenv -p python3 venv && source venv/bin/activate
+        ```
+      </Step>
+      <Step title="Clone the repository">
+        ```bash
+        git clone https://github.com/ARISE-Initiative/robosuite.git
+        cd robosuite
+        ```
+      </Step>
+      <Step title="Install base requirements">
+        ```bash
+        pip3 install -r requirements.txt
+        ```
+
+        This installs robosuite as an editable package so local changes take effect without reinstalling.
+      </Step>
+      <Step title="Verify the installation">
+        ```bash
+        python robosuite/demos/demo_random_action.py
+        ```
+
+        <Warning>
+          **Mac users:** To use the default `mjviewer` renderer, prepend `mj` to the Python command: `mjpython robosuite/demos/demo_random_action.py`
+        </Warning>
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Windows">
+    Robosuite can run on Windows, but requires a few additional manual steps. A Conda environment is strongly recommended.
+
+    <Steps>
+      <Step title="Install robosuite">
+        Follow either the pip or source installation steps above, then return here if you encounter errors.
+      </Step>
+      <Step title="Fix missing log directory">
+        If you see `FileNotFoundError: [Errno 2] No such file or directory: 'C:\\tmp\\robosuite.log'`, create the missing directory:
+
+        ```bash
+        mkdir C:\tmp
+        ```
+      </Step>
+      <Step title="Fix mujoco.dll not found">
+        Open a Python shell and locate the MuJoCo package:
+
+        ```python
+        import mujoco
+        print(mujoco.__path__)
+        ```
+
+        Find `mujoco.dll` inside that directory.
+
+        - **Pip install**: copy `mujoco.dll` to `anaconda3\envs\{your env name}\Lib\site-packages\robosuite\utils`
+        - **Source install**: copy `mujoco.dll` to `robosuite\utils`
+      </Step>
+      <Step title="Fix EGL rendering error">
+        If you see an EGL-related error, open `robosuite\utils\binding_utils.py` and change `"egl"` to `"wgl"` at line 43:
+
+        ```python
+        if _SYSTEM == "Darwin":
+            os.environ["MUJOCO_GL"] = "cgl"
+        else:
+            os.environ["MUJOCO_GL"] = "wgl"
+        ```
+      </Step>
+      <Step title="Verify the installation">
+        ```bash
+        python robosuite/demos/demo_random_action.py
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## Optional extras
+
+After installing the base package, you can enable additional features by installing the extra dependencies:
+
+```bash
+pip3 install -r requirements-extra.txt
+```
+
+The extras package includes:
+
+| Package | Enables |
+| --- | --- |
+| `gymnasium` | [Gym-compatible wrapper](/modules/environments) for use with standard RL libraries |
+| `h5py` | HDF5 dataset export for collecting and replaying demonstrations |
+| `robosuite-models` | Additional robot models beyond the default set |
+| `usd-core` | USD export and photorealistic rendering support |
+| `hidapi` | SpaceMouse and DualSense teleoperation devices (macOS) |
+
+<AccordionGroup>
+  <Accordion title="Windows: mujoco.dll troubleshooting details">
+    If the MuJoCo package is not already installed, install it separately:
+
+    ```bash
+    pip install mujoco
+    ```
+
+    Then find the package location using `mujoco.__path__` as shown in the Windows installation steps above. The `mujoco.dll` file must be placed in the robosuite `utils` directory for MuJoCo to load correctly on Windows.
+  </Accordion>
+  <Accordion title="Windows: EGL vs WGL renderer">
+    MuJoCo on Windows defaults to EGL for off-screen rendering, which may not be available in all environments. Switching to WGL uses the native Windows OpenGL renderer instead. The change is in `robosuite/utils/binding_utils.py` — edit either the installed site-packages copy (pip install) or the cloned repo copy (source install).
+  </Accordion>
+</AccordionGroup>

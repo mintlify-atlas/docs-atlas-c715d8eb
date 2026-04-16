@@ -1,0 +1,132 @@
+---
+title: "Collecting and Using Human Demonstrations"
+description: "Collect, store, and replay human teleoperation data in robosuite, then use HDF5 datasets for imitation learning with robomimic or RL seeding."
+---
+
+Human demonstrations accelerate robot learning by providing a prior over useful behaviors — dramatically reducing the exploration burden for both imitation learning and reinforcement learning. Robosuite includes teleoperation support across multiple input devices and a pipeline for recording, storing, and replaying demonstrations in a standardized HDF5 format.
+
+## Collecting demonstrations
+
+The `collect_human_demonstrations.py` script lets you control a robot in any robosuite environment and record a dataset of trajectories.
+
+```bash
+python robosuite/scripts/collect_human_demonstrations.py \
+  --directory /path/to/demos \
+  --environment Lift \
+  --device spacemouse \
+  --renderer mjviewer
+```
+
+The script accepts the following arguments:
+
+| Argument | Description |
+|---|---|
+| `--directory` | Path to the folder where the `demo.hdf5` file will be saved |
+| `--environment` | Name of the robosuite environment to collect demonstrations in |
+| `--device` | Input device: `keyboard`, `spacemouse`, `dualsense`, or `mjgui` |
+| `--renderer` | Viewer backend: `mjviewer` (MuJoCo's built-in interactive viewer) or `mujoco` (OpenCV viewer) |
+| `--camera` | One or more camera names to enable multiple simultaneous views |
+
+<Note>
+The `mujoco` renderer (OpenCV viewer) must be used when enabling multiple camera views. The `mjviewer` backend does not support multi-camera display.
+</Note>
+
+See the [devices page](/devices) for detailed setup instructions for each input device.
+
+## Replaying demonstrations
+
+The `playback_demonstrations_from_hdf5.py` script loads saved demonstrations and plays them back in the simulator by directly restoring the recorded MuJoCo states.
+
+```bash
+python robosuite/scripts/playback_demonstrations_from_hdf5.py \
+  --folder /path/to/demos
+```
+
+The script randomly selects episodes from the dataset and replays them. Because it sets simulator states directly (rather than replaying actions), playback faithfully reproduces the original trajectories regardless of physics variation.
+
+<Warning>
+Deterministic **action-based** playback is only guaranteed to work on the same machine where the demonstrations were originally collected. Replaying raw actions across different machines or platforms will cause trajectories to drift over time. Always use direct state-setting (as in `playback_demonstrations_from_hdf5.py`) to accurately reproduce demonstrations.
+</Warning>
+
+## HDF5 dataset structure
+
+Every collection session is saved as a single `demo.hdf5` file. The structure is as follows:
+
+```
+demo.hdf5
+└── data/                          (group)
+    ├── date                       (attribute) — date of collection
+    ├── time                       (attribute) — time of collection
+    ├── repository_version         (attribute) — robosuite version used
+    ├── env                        (attribute) — environment name
+    ├── demo1/                     (group) — first demonstration episode
+    │   ├── model_file             (attribute) — MJCF XML string for this episode
+    │   ├── states                 (dataset)  — flattened MuJoCo states, ordered by time
+    │   └── actions                (dataset)  — environment actions, ordered by time
+    ├── demo2/                     (group) — second demonstration episode
+    │   └── ...
+    └── ...
+```
+
+MuJoCo states are stored instead of raw observations so that any observation modality (including images) can be reconstructed in a postprocessing step. This also keeps file sizes small — image datasets can be derived on demand rather than stored inline.
+
+Robosuite ships sample demonstrations for each task under `models/assets/demonstrations`.
+
+## Collecting trajectory data with DataCollectionWrapper
+
+To record data programmatically during training or automated rollouts, wrap your environment with `DataCollectionWrapper`:
+
+```python
+import robosuite as suite
+from robosuite.wrappers import DataCollectionWrapper
+
+env = suite.make("Lift", robots="Panda")
+env = DataCollectionWrapper(env, directory="/path/to/output")
+
+obs = env.reset()
+for _ in range(200):
+    action = env.action_space.sample()
+    obs, reward, done, info = env.step(action)
+    if done:
+        obs = env.reset()
+```
+
+`DataCollectionWrapper` accepts these parameters:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `directory` | — | Directory where episode data will be written |
+| `collect_freq` | `1` | How often (in environment steps) to snapshot simulator state |
+| `flush_freq` | `100` | How often (in steps) to flush buffered data to disk |
+| `use_env_xml_for_reset` | `False` | Whether to use the robosuite env XML or the live sim XML on reset |
+
+## Using demonstrations for learning
+
+<CardGroup cols={2}>
+  <Card title="Imitation learning with robomimic" icon="graduation-cap" href="https://arise-initiative.github.io/robomimic-web/">
+    The robomimic framework provides ready-to-use training pipelines (BC, BCQ, CQL, IQL, HBC) that consume robosuite HDF5 datasets directly.
+  </Card>
+  <Card title="RL seeding with DemoSamplerWrapper" icon="shuffle">
+    `DemoSamplerWrapper` alters the episode start-state distribution by sampling initial states from a demonstration dataset, an approach validated in prior work on learning from demonstrations.
+  </Card>
+</CardGroup>
+
+### DemoSamplerWrapper
+
+`DemoSamplerWrapper` supports configurable sampling curricula that control how demonstration states are mixed with random resets during RL training:
+
+```python
+from robosuite.wrappers import DemoSamplerWrapper
+
+env = suite.make("Lift", robots="Panda")
+env = DemoSamplerWrapper(
+    env,
+    demo_path="/path/to/demo.hdf5",
+    need_xml=True,
+    num_demo_transitions=1000,
+    sampling_strategy="random",
+)
+obs = env.reset()  # may start from a demonstration state
+```
+
+Seeding RL episodes from human demonstrations has shown consistent improvements in sample efficiency across a range of manipulation tasks.

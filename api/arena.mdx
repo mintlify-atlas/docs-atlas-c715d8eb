@@ -1,0 +1,245 @@
+---
+title: "Arena Classes and Workspace Configuration"
+description: "API reference for Arena base class and all built-in arena subclasses — TableArena, BinsArena, EmptyArena, PegsArena, WipeArena, and MultiTableArena."
+---
+
+An `Arena` is the physical workspace that surrounds the robot in a simulation. Every arena provides a ground plane, lighting, and optional fixtures like tables and bins. It also defines where cameras are positioned. When a `Task` is constructed, the arena is merged first, establishing the scene's coordinate frame before robots and objects are added.
+
+## Arena (base class)
+
+`Arena` extends `MujocoXML` and is the parent of all workspace classes. Its constructor loads an arena XML file, adds EEF target mocap bodies for visualization, and runs `_postprocess_arena()` to apply any subclass-specific post-processing.
+
+```python
+from robosuite.models.arenas import Arena
+```
+
+<Note>
+You rarely instantiate `Arena` directly. Use one of the concrete subclasses below. To create a custom arena, subclass `Arena`, load your own XML file, and override `_postprocess_arena()`.
+</Note>
+
+### set_origin()
+
+Offsets the entire arena by a constant translation. All bodies in the world frame are shifted by `offset`.
+
+```python
+arena.set_origin([0, 0, 0.1])   # shift everything 10 cm up
+```
+
+<ParamField path="offset" type="list[float] | np.ndarray" required>
+  A 3-element `(x, y, z)` offset applied to all top-level elements in the arena's world body.
+</ParamField>
+
+### set_camera()
+
+Adds a new camera or updates an existing camera's pose.
+
+```python
+arena.set_camera(
+    camera_name="agentview",
+    pos=[0.5, 0.0, 1.35],
+    quat=[0.653, 0.271, 0.271, 0.653],  # (w, x, y, z)
+)
+```
+
+<ParamField path="camera_name" type="str" required>
+  Name of the camera to create or update.
+</ParamField>
+
+<ParamField path="pos" type="list[float] | np.ndarray" required>
+  `(x, y, z)` world-frame position of the camera.
+</ParamField>
+
+<ParamField path="quat" type="list[float] | np.ndarray" required>
+  `(w, x, y, z)` quaternion orientation of the camera in the world frame.
+</ParamField>
+
+<ParamField path="camera_attribs" type="dict | None" default="None">
+  Additional MuJoCo camera attributes (e.g. `{"fovy": "45"}`). See the [MuJoCo XML reference](https://mujoco.readthedocs.io/en/latest/XMLreference.html#body-camera) for valid keys.
+</ParamField>
+
+## TableArena
+
+A workspace with a single rectangular table. This is the most commonly used arena in robosuite's built-in manipulation environments.
+
+```python
+from robosuite.models.arenas import TableArena
+
+arena = TableArena(
+    table_full_size=(0.8, 0.8, 0.05),
+    table_friction=(1, 0.005, 0.0001),
+    table_offset=(0, 0, 0.8),
+    has_legs=True,
+)
+```
+
+<ParamField path="table_full_size" type="tuple[float, float, float]" default="(0.8, 0.8, 0.05)">
+  Full table dimensions `(length, width, height)` in meters. Half-extents are derived automatically for the MuJoCo geom.
+</ParamField>
+
+<ParamField path="table_friction" type="tuple[float, float, float]" default="(1, 0.005, 0.0001)">
+  MuJoCo friction coefficients `(sliding, torsional, rolling)` for the table surface.
+</ParamField>
+
+<ParamField path="table_offset" type="tuple[float, float, float]" default="(0, 0, 0.8)">
+  `(x, y, z)` offset from the arena center when placing the table. The `z` value sets the table top surface height.
+</ParamField>
+
+<ParamField path="has_legs" type="bool" default="True">
+  When `False`, the table legs are hidden (set to zero size and transparent). Useful for generating flat floating surfaces.
+</ParamField>
+
+### table_top_abs
+
+```python
+z_surface = arena.table_top_abs[2]  # absolute z height of table top
+```
+
+Returns the absolute `(x, y, z)` position of the table top surface in world coordinates. Useful for placing objects exactly on the table surface.
+
+## BinsArena
+
+Two side-by-side bins on a flat surface — used in pick-and-place tasks.
+
+```python
+from robosuite.models.arenas import BinsArena
+
+arena = BinsArena(
+    bin1_pos=(0.1, -0.5, 0.8),
+    table_full_size=(0.39, 0.49, 0.82),
+    table_friction=(1, 0.005, 0.0001),
+)
+```
+
+<ParamField path="bin1_pos" type="tuple[float, float, float]" default="(0.1, -0.5, 0.8)">
+  World-frame `(x, y, z)` position of the first bin. The second bin is placed automatically relative to the first.
+</ParamField>
+
+<ParamField path="table_full_size" type="tuple[float, float, float]" default="(0.39, 0.49, 0.82)">
+  Full dimensions of the bin table surface `(length, width, height)`.
+</ParamField>
+
+<ParamField path="table_friction" type="tuple[float, float, float]" default="(1, 0.005, 0.0001)">
+  Friction coefficients `(sliding, torsional, rolling)` for the bin surfaces.
+</ParamField>
+
+## EmptyArena
+
+A minimal arena with only a ground plane — no table, bins, or other fixtures.
+
+```python
+from robosuite.models.arenas import EmptyArena
+
+arena = EmptyArena()
+```
+
+`EmptyArena` takes no arguments. Use it when you want to define the workspace entirely in code, or when the robot operates in free space.
+
+## PegsArena
+
+A table surface with two fixed upright pegs. Used in nut-assembly and stacking tasks.
+
+```python
+from robosuite.models.arenas import PegsArena
+
+arena = PegsArena(
+    table_full_size=(0.45, 0.69, 0.05),
+    table_friction=(1, 0.005, 0.0001),
+    table_offset=(0, 0, 0),
+)
+```
+
+`PegsArena` inherits from `TableArena` and accepts the same parameters with different defaults for the peg task geometry.
+
+<ParamField path="table_full_size" type="tuple[float, float, float]" default="(0.45, 0.69, 0.05)">
+  Full table dimensions. The wider default accommodates peg placement.
+</ParamField>
+
+<ParamField path="table_friction" type="tuple[float, float, float]" default="(1, 0.005, 0.0001)">
+  Friction for the table surface.
+</ParamField>
+
+<ParamField path="table_offset" type="tuple[float, float, float]" default="(0, 0, 0)">
+  Offset from arena center when placing the table.
+</ParamField>
+
+After construction, the two peg bodies are accessible via `arena.peg1_body` and `arena.peg2_body`.
+
+## WipeArena
+
+A table surface with a wipe target region — used in surface-wiping tasks. Provides methods for sampling start positions and reset behavior.
+
+```python
+from robosuite.models.arenas import WipeArena
+```
+
+Constructed with similar parameters to `TableArena`. Additionally exposes:
+
+- `arena.reset_arena(sim)` — resets the wipe target markers at the start of each episode
+- `arena.sample_start_pos()` — samples a random position on the wipe region
+- `arena.sample_path_pos(rng)` — samples a position along the wipe path
+
+## MultiTableArena
+
+A workspace with multiple configurable tables. Useful for complex bimanual tasks where each arm operates on a separate surface.
+
+```python
+from robosuite.models.arenas import MultiTableArena
+```
+
+Provides `_add_table()` and `configure_location()` for programmatically adding and positioning multiple table bodies.
+
+## Camera placement
+
+Arenas define the default camera positions used for rendering and observation collection. Robosuite's built-in arenas include several pre-configured camera views. You can add or override cameras using `set_camera()`:
+
+```python
+import numpy as np
+
+arena = TableArena()
+
+# Add a bird's-eye view camera
+arena.set_camera(
+    camera_name="birdview",
+    pos=[0.0, 0.0, 2.0],
+    quat=[0.707, 0.0, 0.0, 0.707],   # looking straight down
+)
+
+# Override the default front view position
+arena.set_camera(
+    camera_name="frontview",
+    pos=[1.5, 0.0, 1.4],
+    quat=[0.56, 0.43, 0.43, 0.56],
+    camera_attribs={"fovy": "60"},
+)
+```
+
+<Tip>
+Camera names set here correspond directly to the `render_camera` and `camera_names` arguments in `robosuite.make()`. Use consistent names across arena and environment definitions to avoid mismatches.
+</Tip>
+
+## Full example: creating and configuring a TableArena
+
+```python
+import numpy as np
+from robosuite.models.arenas import TableArena
+
+# Standard 80 cm × 80 cm table at 0.8 m height
+arena = TableArena(
+    table_full_size=(0.8, 0.8, 0.05),
+    table_friction=(1.0, 0.005, 0.0001),
+    table_offset=(0.0, 0.0, 0.8),
+    has_legs=True,
+)
+
+# Shift the entire workspace forward along x
+arena.set_origin([0.1, 0.0, 0.0])
+
+# Add a custom overhead camera
+arena.set_camera(
+    camera_name="overhead",
+    pos=[0.1, 0.0, 2.0],
+    quat=[0.707, 0.0, 0.0, 0.707],
+)
+
+print(f"Table top absolute z: {arena.table_top_abs[2]:.3f} m")
+```

@@ -1,0 +1,188 @@
+---
+title: "Robot Controllers: OSC, IK, and Joint Control in Robosuite"
+description: "Robosuite controllers translate policy actions into joint torques. Choose BASIC or WholeBodyIK composite controllers with OSC_POSE and JOINT_POSITION."
+---
+
+Controllers in robosuite sit between a policy's action output and the MuJoCo simulation. At each timestep, a controller receives a desired configuration from the policy — a target pose, joint position, or joint torque — and converts it into joint torques that minimize the error between the desired and current robot state. Robosuite uses a two-level hierarchy: **composite controllers** orchestrate the entire robot, and **part controllers** handle individual body segments.
+
+## Composite controllers
+
+A composite controller treats the robot as a collection of body parts (arms, torso, head, base, legs) and routes each slice of the action vector to the appropriate part controller.
+
+<Tabs>
+  <Tab title="BASIC">
+    The `BASIC` composite controller assigns an independent part controller to each body segment. Arms typically use `OSC_POSE` for end-effector control; the base uses `JOINT_VELOCITY` for ground movement; all other parts use `JOINT_POSITION`.
+
+    ```python
+    from robosuite.controllers import load_composite_controller_config
+
+    config = load_composite_controller_config(controller="BASIC")
+    ```
+  </Tab>
+  <Tab title="WholeBodyIK">
+    The `WholeBodyIK` composite controller accepts end-effector targets and converts them into joint angle targets across all relevant body parts using inverse kinematics.
+
+    ```python
+    from robosuite.controllers import load_composite_controller_config
+
+    config = load_composite_controller_config(controller="WHOLE_BODY_IK")
+    ```
+  </Tab>
+  <Tab title="Third-party">
+    Robosuite supports plugging in third-party controllers. An example using the [mink](https://github.com/kevinzakka/mink) IK library is included in `robosuite/examples/third_party_controller/mink_controller.py`.
+  </Tab>
+</Tabs>
+
+Use `robot.print_action_info()` to see how the full action vector is split across body parts, and `robot.create_action_vector()` to build a correctly-shaped action from a dictionary of per-part targets.
+
+## Part controllers
+
+Part controllers govern a single body segment. All arms are ultimately driven by joint torques; the part controller defines what action space the policy sees.
+
+### OSC_POSE — Operational space control (6D pose)
+
+| Impedance mode | Action dimensions (excl. gripper) |
+|---|---|
+| `fixed` | 6 |
+| `variable_kp` | 12 |
+| `variable` | 18 |
+
+`OSC_POSE` accepts a 6D end-effector delta: `(dx, dy, dz, ax, ay, az)`. The translational component is a Cartesian delta; the rotational component is an axis-angle vector where direction encodes the axis and magnitude encodes the angle in radians. Rotation axes are relative to the **global world frame**.
+
+### OSC_POSITION — Operational space control (3D position)
+
+Identical to `OSC_POSE` but controls only end-effector position, not orientation.
+
+### JOINT_POSITION — Joint position control
+
+| Impedance mode | Action dimensions (excl. gripper) |
+|---|---|
+| `fixed` | `n` |
+| `variable_kp` | `2n` |
+| `variable` | `3n` |
+
+Where `n` is the number of actuated joints in the controlled segment. The control law is a PD law in joint space scaled by the inertia matrix:
+
+```
+τ = Λ [k_p Δq − k_d q̇]
+```
+
+### JOINT_VELOCITY — Joint velocity control
+
+Action dimensions: `n`. A proportional (P) law drives joint velocities toward the desired target:
+
+```
+τ = k_p (q̇_d − q̇)
+```
+
+### JOINT_TORQUE — Direct joint torque
+
+Action dimensions: `n`. Actions map one-to-one to joint torques with no transformation:
+
+```
+τ = τ_d
+```
+
+### Impedance modes
+
+For `OSC_POSE`, `OSC_POSITION`, and `JOINT_POSITION`, three impedance modes are available:
+
+| Mode | Description |
+|---|---|
+| `fixed` | Stiffness and damping are set at initialization and stay constant |
+| `variable_kp` | Policy controls stiffness `k_p` at each step; damping is auto-set for critical damping |
+| `variable` | Policy controls both stiffness `k_p` and damping `k_d` at each step |
+
+<Note>
+When using any position-based controller (`OSC`, `IK`, or `JOINT_POSITION`), input actions are interpreted as **delta values** from the current state by default. Set `control_delta: false` in the config to use absolute targets instead.
+</Note>
+
+## Loading controller configs
+
+<CodeGroup>
+
+```python Default BASIC controller
+import robosuite as suite
+from robosuite import load_composite_controller_config
+
+# Load the desired controller config with default Basic controller
+config = load_composite_controller_config(controller="BASIC")
+
+# Create environment
+env = suite.make("Lift", robots="Panda", controller_configs=config)
+```
+
+```python Custom config file
+import robosuite as suite
+from robosuite import load_composite_controller_config
+
+# Path to config file
+controller_fpath = "/your/custom/config/filepath/here/filename.json"
+
+# Import the file as a dict
+config = load_composite_controller_config(controller=controller_fpath)
+
+# Create environment
+env = suite.make("Lift", robots="Panda", controller_configs=config)
+```
+
+</CodeGroup>
+
+## Custom config JSON structure
+
+Controller configs are JSON files. Below is an annotated example for the `BASIC` composite controller:
+
+```json
+{
+  "type": "BASIC",
+  "body_parts": {
+    "arms": {
+      "right": {
+        "type": "OSC_POSE",
+        "input_max": 1,
+        "input_min": -1,
+        "output_max": [0.05, 0.05, 0.05, 0.5, 0.5, 0.5],
+        "output_min": [-0.05, -0.05, -0.05, -0.5, -0.5, -0.5],
+        "kp": 150,
+        "damping_ratio": 1,
+        "impedance_mode": "fixed",
+        "control_delta": true
+      },
+      "left": {
+        "type": "OSC_POSE"
+      }
+    },
+    "torso": {
+      "type": "JOINT_POSITION"
+    },
+    "head": {
+      "type": "JOINT_POSITION"
+    },
+    "base": {
+      "type": "JOINT_VELOCITY"
+    },
+    "legs": {
+      "type": "JOINT_POSITION"
+    }
+  }
+}
+```
+
+### Key config parameters
+
+| Parameter | Description |
+|---|---|
+| `type` | Controller type: `OSC_POSE`, `OSC_POSITION`, `JOINT_POSITION`, `JOINT_VELOCITY`, `JOINT_TORQUE` |
+| `input_min` / `input_max` | Clips raw action before mapping to output range |
+| `output_min` / `output_max` | Output range after scaling (e.g. max 5 cm / 0.5 rad per step) |
+| `kp` | Proportional gain. Scalar or list (per dimension) |
+| `damping_ratio` | Damping ratio constant |
+| `impedance_mode` | `"fixed"`, `"variable_kp"`, or `"variable"` |
+| `kp_limits` | Min/max for variable `k_p` (only for variable impedance modes) |
+| `control_delta` | `true` to interpret actions as deltas; `false` for absolute targets |
+| `interpolation` | Interpolation between actions: `null` or `"linear"` |
+| `ramp_ratio` | Fraction of timesteps over which to ramp interpolated commands (0–1) |
+
+<Tip>
+Default configs for all robots are stored in `robosuite/controllers/config/`. Each robot ships with a tuned default that is loaded automatically unless you override `controller_configs` in `robosuite.make()`.
+</Tip>

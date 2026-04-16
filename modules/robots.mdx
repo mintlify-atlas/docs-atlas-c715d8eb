@@ -1,0 +1,121 @@
+---
+title: "Robosuite Robot Models, Grippers, and Bases Overview"
+description: "Robosuite ships 10 robot models, 9 grippers, and 4 bases. Mix arms, grippers, and bases freely to build custom composite robot configurations."
+---
+
+Robots are a core building block of every robosuite environment. Each robot instance serves as both the physical embodiment of an agent and the central interface between the high-level controller and the MuJoCo simulation. Robosuite ships with 10 commercially-available robot models — from classic 7-DoF arms to a 24-DoF humanoid — and is designed to be modular: you can swap arms, grippers, and bases at instantiation time without changing any environment code.
+
+## Specifying robots in `make()`
+
+Pass one or more robot names to the `robots` argument of `robosuite.make()`. For two-arm environments, pass a list:
+
+```python
+import robosuite
+from robosuite.controllers import load_composite_controller_config
+
+config = load_composite_controller_config(controller="BASIC")
+
+# Single-arm task with a Panda
+env = robosuite.make("Lift", robots="Panda", controller_configs=config)
+
+# Two-arm task with a Sawyer and a Panda
+env = robosuite.make(
+    "TwoArmLift",
+    robots=["Sawyer", "Panda"],
+    gripper_types="default",
+    controller_configs=config,
+    env_configuration="opposed",
+)
+
+# Swap grippers explicitly
+env = robosuite.make(
+    "TwoArmLift",
+    robots=["Panda", "Panda"],
+    gripper_types=["PandaGripper", "RethinkGripper"],
+    controller_configs=config,
+)
+```
+
+After instantiation, access individual robot objects via `env.robots[i]`.
+
+## Manipulator robot models
+
+| Robot | DoF | Default gripper | Default base |
+|---|---|---|---|
+| **Panda** | 7 | PandaGripper | RethinkMount |
+| **Sawyer** | 7 | RethinkGripper | RethinkMount |
+| **IIWA** | 7 | Robotiq140Gripper | RethinkMount |
+| **Jaco** | 7 | JacoThreeFingerGripper | RethinkMount |
+| **Kinova3** | 7 | Robotiq85Gripper | RethinkMount |
+| **UR5e** | 6 | Robotiq85Gripper | RethinkMount |
+| **Baxter** | 14 | RethinkGripper | RethinkMount |
+| **GR1** | 24 | InspireHands | NoActuationBase |
+| **Spot** | 19 | BDGripper | Spot |
+| **Tiago** | 20 | Robotiq85Gripper | NullMobileBase |
+
+<Note>
+GR1 has three variants: `GR1FixedLowerBody`, `GR1FloatingBody`, and `GR1ArmsOnly`. Spot has a floating variant: `SpotWithArmFloating`. An additional 8 robots, 8 grippers, and 3 bases are available from the [robosuite-models](https://github.com/ARISE-Initiative/robosuite_models) repository.
+</Note>
+
+## Grippers
+
+| Gripper | DoF | Notes |
+|---|---|---|
+| **PandaGripper** | 1 | Default for Panda |
+| **RethinkGripper** | 1 | Default for Sawyer and Baxter |
+| **Robotiq85Gripper** | 1 | Default for Kinova3, UR5e, Tiago |
+| **Robotiq140Gripper** | 1 | Default for IIWA |
+| **JacoThreeFingerGripper** | 1 (3 dexterous) | Default for Jaco |
+| **InspireHands** | 6 | Dexterous hand; default for GR1 |
+| **BDGripper** | 1 | Default for Spot |
+| **WipingGripper** | 0 | Passive eraser used in the Wipe task |
+| **RobotiqThreeFingerGripper** | 1 | Alternative multi-finger gripper |
+
+## Bases
+
+| Base | Type | Notes |
+|---|---|---|
+| **RethinkMount** | Fixed | Standard tabletop mount for most arms |
+| **RethinkMinimalMount** | Fixed | Compact variant of RethinkMount |
+| **OmronMobileBase** | Mobile (wheeled) | Adds omnidirectional movement |
+| **SpotBase** | Legged | Quadruped base for Spot |
+
+## Composite robots
+
+As of v1.5, you can assemble composite robots by mixing any compatible arm, gripper, and base. Each component is loaded independently and composed into a single MuJoCo model at environment creation time.
+
+<Steps>
+  <Step title="Choose an arm">
+    Select any arm from the robot table above, for example `"Panda"` or `"UR5e"`.
+  </Step>
+  <Step title="Specify a gripper">
+    Pass the gripper name to `gripper_types`. Use `"default"` to keep the robot's built-in gripper, or specify any compatible gripper explicitly.
+  </Step>
+  <Step title="Override the base (optional)">
+    Pass a base name to `base_types`. Use `"default"` for the standard mount, or `"OmronMobileBase"` to add mobile manipulation capability.
+  </Step>
+  <Step title="Instantiate via make()">
+    ```python
+    env = robosuite.make(
+        "Lift",
+        robots="Panda",
+        gripper_types="Robotiq85Gripper",
+        base_types="default",
+        controller_configs=config,
+    )
+    ```
+  </Step>
+</Steps>
+
+## Modular plug-n-play design
+
+Robosuite robots are designed to be plug-n-play:
+
+- Any combination of robots, models, and controllers can be used, assuming the environment supports the chosen configuration.
+- Each robot is assigned a unique ID, so multiple identical robots can be instantiated in the same simulation without conflict.
+- All robot-specific state (joint positions, velocities, end-effector pose, torque limits) is accessible directly via properties on the robot object, for example `env.robots[0].joint_positions`.
+- Each robot initializes its own start state at `env.reset()` and directly applies torques computed by its controller at every `env.step()`.
+
+<Tip>
+Use `env.robots[0].print_action_info()` to inspect the action space breakdown for a composite robot, including which dimensions belong to each body part and controller.
+</Tip>

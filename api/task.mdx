@@ -1,0 +1,211 @@
+---
+title: "Task Class: Composing Simulation Models"
+description: "API reference for the Task class, MujocoWorldBase, and the full pipeline from arena + robot + objects to a compiled MjModel ready for simulation."
+---
+
+`Task` is the root compositor in robosuite's Modeling API. It takes an arena, one or more robot models, and a list of objects, and merges them into a single MJCF element tree. That tree is then compiled by MuJoCo into an `MjModel` object that drives the simulation. Every robosuite environment builds its scene through `Task` (or its subclass `ManipulationTask`) during environment initialization.
+
+## MujocoWorldBase
+
+`MujocoWorldBase` is the parent of `Task`. It loads the base MuJoCo world XML (`base.xml`) and sets the simulation timestep from `robosuite.macros.SIMULATION_TIMESTEP`. `Task` inherits all of `MujocoWorldBase`'s XML manipulation methods, including `merge()`, `merge_assets()`, and `get_model()`.
+
+```python
+from robosuite.models.world import MujocoWorldBase
+
+world = MujocoWorldBase()
+mj_model = world.get_model(mode="mujoco")
+```
+
+<ParamField path="enable_multiccd" type="bool" default="False">
+  Enables MuJoCo's multi-convex collision detection flag. Recommended for objects with complex convex shapes that can inter-penetrate under standard CCD.
+</ParamField>
+
+<ParamField path="enable_sleeping_islands" type="bool" default="False">
+  Enables MuJoCo's sleeping islands flag. Can improve performance when many objects are at rest simultaneously.
+</ParamField>
+
+## Task
+
+`Task` extends `MujocoWorldBase` and is the standard entry point for composing a complete simulation scene.
+
+```python
+from robosuite.models.tasks import Task
+
+task = Task(
+    mujoco_arena=arena,
+    mujoco_robots=robot_model,       # or a list of robot models
+    mujoco_objects=[obj1, obj2],     # optional
+)
+```
+
+<ParamField path="mujoco_arena" type="Arena" required>
+  The arena that defines the workspace geometry, floor, and cameras. Merged first so its coordinate frame becomes the scene origin.
+</ParamField>
+
+<ParamField path="mujoco_robots" type="RobotModel | list[RobotModel]" required>
+  One or more robot models. A single model is automatically wrapped in a list. Each robot is merged after the arena.
+</ParamField>
+
+<ParamField path="mujoco_objects" type="MujocoObject | list[MujocoObject] | None" default="None">
+  Optional object models to place in the scene. Each object's assets are merged and `get_obj()` is called to append the body to the world.
+</ParamField>
+
+<ParamField path="enable_multiccd" type="bool" default="False">
+  Passed through to `MujocoWorldBase`. Enables multi-convex collision detection.
+</ParamField>
+
+<ParamField path="enable_sleeping_islands" type="bool" default="False">
+  Passed through to `MujocoWorldBase`. Enables MuJoCo sleeping islands.
+</ParamField>
+
+### merge_arena()
+
+```python
+task.merge_arena(mujoco_arena)
+```
+
+Merges an `Arena` model into the task's XML tree. Called automatically in `__init__`. You can call it manually when extending `Task` in a custom environment.
+
+### merge_robot()
+
+```python
+task.merge_robot(mujoco_robot)
+```
+
+Merges a single `RobotModel` into the task's XML tree. Called automatically for each robot in `__init__`.
+
+### merge_objects()
+
+```python
+task.merge_objects([obj1, obj2])
+```
+
+Merges a list of `MujocoObject` instances into the scene. For each object, this:
+1. Calls `task.merge_assets(obj)` to copy textures and materials.
+2. Calls `obj.get_obj()` and appends the returned element to `task.worldbody`.
+
+<Warning>
+All objects passed to `merge_objects()` must be `MujocoObject` instances. Passing other types raises an `AssertionError`.
+</Warning>
+
+### get_model()
+
+Inherited from `MujocoXML`, `get_model()` compiles the assembled MJCF tree into a MuJoCo model object.
+
+```python
+mj_model = task.get_model(mode="mujoco")
+```
+
+<ParamField path="mode" type="str" default='"mujoco"'>
+  Compilation target. Use `"mujoco"` to get a `mujoco.MjModel` instance. Other modes may be available depending on the backend.
+</ParamField>
+
+## ManipulationTask
+
+`ManipulationTask` is a thin subclass of `Task` reserved for future task-specific extensions. Use it instead of `Task` for manipulation environments to maintain forward compatibility.
+
+```python
+from robosuite.models.tasks import ManipulationTask
+
+task = ManipulationTask(
+    mujoco_arena=arena,
+    mujoco_robots=robot_model,
+    mujoco_objects=[obj],
+)
+```
+
+## ID mapping
+
+After the simulation is running, `Task.generate_id_mappings()` builds bidirectional mappings between model instance names and MuJoCo geom/site integer IDs. These mappings are used internally for rendering segmentation and reward computation.
+
+```python
+task.generate_id_mappings(sim)
+
+# Forward: instance name → {geom, site} IDs
+task.instances_to_ids["cube"]
+
+# Reverse: geom ID → instance name
+task.geom_ids_to_instances[42]
+
+# Class-level mappings
+task.classes_to_ids["BoxObject"]
+```
+
+## Full environment building pipeline
+
+The following example shows the complete pipeline from model construction to simulation — the same pattern used inside every robosuite `Environment._load_model()` method.
+
+```python
+import mujoco
+import numpy as np
+
+from robosuite.models.arenas import TableArena
+from robosuite.models.robots.manipulators import Panda
+from robosuite.models.grippers import gripper_factory
+from robosuite.models.objects.primitive import BoxObject
+from robosuite.models.tasks import ManipulationTask
+
+# 1. Build the arena
+arena = TableArena(
+    table_full_size=(0.8, 0.8, 0.05),
+    table_friction=(1.0, 0.005, 0.0001),
+    table_offset=(0.0, 0.0, 0.8),
+)
+
+# 2. Build and configure the robot model
+robot = Panda(idn=0)
+gripper = gripper_factory("PandaGripper", idn=0)
+robot.add_gripper(gripper, arm_name="robot0_right_hand")
+
+table_length = 0.8
+offset = robot.base_xpos_offset["table"](table_length)
+robot.set_base_xpos(np.array(offset))
+
+# 3. Create an object
+cube = BoxObject(
+    name="cube",
+    size=[0.02, 0.02, 0.02],
+    rgba=[1, 0, 0, 1],
+)
+
+# Place the cube on the table surface
+cube_xml = cube.get_obj()
+cube_xml.set("pos", "0 0 0.82")
+
+# 4. Compose into a Task
+task = ManipulationTask(
+    mujoco_arena=arena,
+    mujoco_robots=robot,
+    mujoco_objects=[cube],
+)
+
+# 5. Compile to MjModel and create MjData for simulation
+mj_model = task.get_model(mode="mujoco")
+mj_data = mujoco.MjData(mj_model)
+
+# 6. Step the simulation
+mujoco.mj_step(mj_model, mj_data)
+print(f"Simulation time: {mj_data.time:.4f} s")
+```
+
+<Tip>
+When building a custom `Environment` subclass, override `_load_model()` to construct your `Task`, then call `super()._load_model()` to let the base class compile the model and initialize the simulation data.
+</Tip>
+
+## Composition order matters
+
+`Task.__init__` always merges components in this order:
+
+<Steps>
+  <Step title="Arena">
+    `merge_arena()` is called first. The arena sets the scene's global coordinate frame, floor geometry, and camera definitions.
+  </Step>
+  <Step title="Robots">
+    Each robot in `mujoco_robots` is merged via `merge_robot()`. Robots are positioned relative to the arena by `set_base_xpos()` before being passed to `Task`.
+  </Step>
+  <Step title="Objects">
+    `merge_objects()` is called last. Each object's assets are merged and its body element is appended to the world body. Object positions should be set on the element returned by `get_obj()` before the `Task` is created, or updated in simulation via `MjData` after compilation.
+  </Step>
+</Steps>
+
+Changing this order is not supported. If you need custom merge ordering, subclass `Task` and override `__init__`.

@@ -1,0 +1,164 @@
+---
+title: "Teleoperation Devices for Robot Control"
+description: "Control simulated robots in real time using keyboard, SpaceMouse, Sony DualSense, or the MuJoCo GUI drag-and-drop interface for data collection."
+---
+
+Robosuite supports real-time teleoperation of simulated robots through several input devices, making it straightforward to collect human demonstration data for imitation learning. Any device that implements the `Device` abstract base class is supported, so you can also add a custom controller by subclassing it and implementing the required methods.
+
+## Keyboard
+
+Keyboard input is read through the OpenCV2 window created by the MuJoCo renderer. The rendering window must be active (focused) for the commands below to register.
+
+<Note>
+  On macOS, you must run teleoperation scripts with root access when using the keyboard device.
+</Note>
+
+| Keys | Command |
+| :--- | :--- |
+| `Ctrl+Q` | Reset simulation |
+| `Spacebar` | Toggle gripper (open/close) |
+| `↑` `→` `↓` `←` | Move horizontally in x-y plane |
+| `.` `;` | Move vertically |
+| `O` `P` | Rotate (yaw) |
+| `Y` `H` | Rotate (pitch) |
+| `E` `R` | Rotate (roll) |
+| `B` | Toggle arm/base mode (if applicable) |
+| `S` | Switch active arm (multi-armed robots) |
+| `=` | Switch active robot (multi-robot environments) |
+| `Ctrl+C` | Quit |
+
+## SpaceMouse
+
+The [3Dconnexion SpaceMouse](https://www.3dconnexion.com/spacemouse_compact/en/) provides 6-DoF control of the robot end-effector through physical translation and rotation of the device cap.
+
+<Note>
+  Install the [3Dconnexion driver](https://www.3dconnexion.com/service/drivers.html) before running any SpaceMouse script. The `hid` Python package is required — install it with `pip install -r requirements-extra.txt`.
+</Note>
+
+| Control | Command |
+| :--- | :--- |
+| Right button | Reset simulation |
+| Left button (hold) | Close gripper |
+| Move mouse laterally | Move arm horizontally in x-y plane |
+| Move mouse vertically | Move arm vertically |
+| Twist mouse about an axis | Rotate arm about the corresponding axis |
+| `B` (keyboard) | Toggle arm/base mode (if applicable) |
+| `S` (keyboard) | Switch active arm (multi-armed robots) |
+| `=` (keyboard) | Switch active robot (multi-robot environments) |
+| `Ctrl+C` (keyboard) | Quit |
+
+## Sony DualSense
+
+The [Sony DualSense](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) joystick provides 6-DoF end-effector control through its sticks and triggers.
+
+<Note>
+  On Linux, you may need to add udev rules in `/etc/udev/rules.d` to access the device without root privileges. See [game-devices-udev](https://codeberg.org/fabiscafe/game-devices-udev) for the rule content. The `hid` Python package is required — install it with `pip install -r requirements-extra.txt`.
+</Note>
+
+| Control | Command |
+| :--- | :--- |
+| Square button | Reset simulation |
+| Circle button (hold) | Close gripper |
+| LX/LY stick | Move arm horizontally in x-y plane |
+| L2 trigger (with or without L1) | Move arm vertically |
+| RX/RY stick | Rotate arm about x/y axis (roll/pitch) |
+| R2 trigger (with or without R1) | Rotate arm about z axis (yaw) |
+| Triangle button | Toggle arm/base mode (if applicable) |
+| Left/Right D-pad | Switch active arm (multi-armed robots) |
+| Up/Down D-pad | Switch active robot (multi-robot environments) |
+| `Ctrl+C` (keyboard) | Quit |
+
+## MuJoCo GUI
+
+The MuJoCo GUI device lets you teleoperate a robot by dragging and dropping mocap bodies directly in the interactive viewer. The robot's controller tracks the mocap body pose in real time.
+
+<Warning>
+  Mac users must run scripts with `mjpython` instead of `python` when using the `mjviewer` renderer.
+</Warning>
+
+<Steps>
+  <Step title="Set the renderer to mjviewer">
+    Create your environment with `renderer="mjviewer"` and `has_renderer=True`:
+
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        **options,
+        renderer="mjviewer",
+        has_renderer=True,
+        has_offscreen_renderer=False,
+        ignore_done=True,
+        use_camera_obs=False,
+    )
+    ```
+  </Step>
+  <Step title="Enter the interactive viewer state">
+    Once the viewer opens, press `Tab` to switch into the interactive MuJoCo viewer state.
+  </Step>
+  <Step title="Select a mocap body">
+    Double-click on a mocap body in the scene to select it.
+  </Step>
+  <Step title="Drag to control position and orientation">
+    With a body selected, use the modifier keys to move it:
+
+    <Tabs>
+      <Tab title="Linux">
+        - `Ctrl` + right-click drag — translate the body's position
+        - `Ctrl` + left-click drag — rotate the body's orientation
+      </Tab>
+      <Tab title="macOS">
+        - `fn` + `Ctrl` + right-click drag — translate the body's position
+      </Tab>
+    </Tabs>
+  </Step>
+</Steps>
+
+**Example (macOS):**
+
+```bash
+mjpython robosuite/scripts/collect_human_demonstrations.py \
+  --environment Lift \
+  --robots Panda \
+  --device mjgui \
+  --camera frontview \
+  --controller WHOLE_BODY_IK
+```
+
+## Running teleoperation with `demo_device_control.py`
+
+The `demo_device_control.py` script is the primary entry point for teleoperation. It accepts arguments for the environment, robot configuration, and device selection.
+
+### Sensitivity arguments
+
+| Argument | Description |
+| :--- | :--- |
+| `--pos_sensitivity` | Relative gain for position input from the device. Increase to move faster, decrease for finer control. |
+| `--rot_sensitivity` | Relative gain for rotation input from the device. Increase for larger rotations per input unit. |
+
+### Environment arguments
+
+| Argument | Description |
+| :--- | :--- |
+| `--environment` | Task to run, e.g. `Lift`, `TwoArmPegInHole`, `NutAssembly` |
+| `--robots` | Robot(s) to use, e.g. `Panda`, `Sawyer`, `Tiago`, `GR1` |
+| `--config` | Two-arm configuration: `parallel` (robots side by side, same direction) or `opposed` (robots facing each other). Only applies to `TwoArm...` environments with two single-arm robots. |
+| `--device` | Input device: `keyboard`, `spacemouse`, `dualsense`, or `mjgui` |
+
+### Examples
+
+<CodeGroup>
+
+```bash Single-arm environment
+python demo_device_control.py --environment PickPlaceCan --robots Sawyer
+```
+
+```bash Two-arm bimanual (single robot)
+python demo_device_control.py --environment TwoArmLift --robots Tiago
+```
+
+```bash Two-arm parallel (two robots)
+python demo_device_control.py --environment TwoArmLift --robots Sawyer Sawyer --config parallel
+```
+
+</CodeGroup>

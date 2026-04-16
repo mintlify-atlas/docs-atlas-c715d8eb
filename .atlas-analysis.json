@@ -1,0 +1,125 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Robosuite",
+  "projectDescription": "A modular simulation framework and benchmark suite powered by MuJoCo for robot learning research, providing standardized manipulation tasks, diverse robot models, and flexible controllers for reinforcement and imitation learning.",
+  "theme": "palm",
+  "primaryColor": "#a1693b",
+  "lightColor": "#726f6e",
+  "darkColor": "#d8d6d4",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Modules",
+            "pages": [
+              "modules/environments",
+              "modules/robots",
+              "modules/controllers",
+              "modules/sensors",
+              "modules/renderers"
+            ]
+          },
+          {
+            "group": "Modeling & Customization",
+            "pages": [
+              "modeling/overview",
+              "modeling/robot-model",
+              "modeling/object-model",
+              "modeling/arena",
+              "tutorials/add-environment",
+              "tutorials/add-controller"
+            ]
+          },
+          {
+            "group": "Learning & Research",
+            "pages": [
+              "algorithms/demonstrations",
+              "algorithms/sim-to-real",
+              "algorithms/benchmarking"
+            ]
+          },
+          {
+            "group": "Teleoperation & Demos",
+            "pages": [
+              "devices",
+              "demos"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Simulation API",
+            "pages": [
+              "api/environment",
+              "api/robot",
+              "api/controller",
+              "api/device"
+            ]
+          },
+          {
+            "group": "Models API",
+            "pages": [
+              "api/robot-model",
+              "api/object-model",
+              "api/arena",
+              "api/task"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Standardized manipulation benchmark tasks (Lift, Stack, PickPlace, NutAssembly, Door, Wipe, TwoArm tasks)",
+    "10+ commercially-available robot models including humanoids (GR1), mobile robots (Spot, Tiago), and classic manipulators (Panda, Sawyer, UR5e)",
+    "Composite controllers supporting OSC_POSE, JOINT_POSITION, JOINT_VELOCITY, JOINT_TORQUE, IK, and whole-body control",
+    "Multi-modal sensor observations: RGB cameras, depth maps, proprioception, force-torque",
+    "Domain randomization via visual, dynamics, and sensor modders for sim-to-real transfer",
+    "Human teleoperation with keyboard, SpaceMouse, DualSense, and MuJoCo GUI devices",
+    "Photorealistic rendering via NVIDIA Isaac Sim (ray tracing and path tracing)",
+    "Human demonstration collection and HDF5 dataset utilities for imitation learning",
+    "OpenAI Gym-compatible interface and wrappers",
+    "Modular procedural generation APIs for custom environments, robots, and objects"
+  ],
+  "publicApiSurface": [
+    "robosuite.make(env_name, robots, ...)",
+    "robosuite.ALL_ENVIRONMENTS",
+    "robosuite.ALL_ROBOTS",
+    "robosuite.ALL_GRIPPERS",
+    "robosuite.ALL_PART_CONTROLLERS",
+    "robosuite.ALL_COMPOSITE_CONTROLLERS",
+    "robosuite.load_composite_controller_config(controller)",
+    "robosuite.load_part_controller_config(controller)",
+    "env.step(action) -> (obs, reward, done, info)",
+    "env.reset() -> obs",
+    "env.render()",
+    "env.modify_observable(observable_name, attribute, modifier)",
+    "env.action_spec",
+    "env.robots[i]",
+    "MujocoWorldBase",
+    "TableArena",
+    "BallObject / MujocoObject",
+    "gripper_factory(gripper_name)",
+    "DomainRandomizationWrapper",
+    "GymWrapper",
+    "DataCollectionWrapper",
+    "DemoSamplerWrapper",
+    "DynamicsModder",
+    "TextureModder",
+    "CameraModder",
+    "Observable"
+  ]
+}

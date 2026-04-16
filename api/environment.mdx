@@ -1,0 +1,315 @@
+---
+title: "Environment API Reference"
+description: "API reference for robosuite.make(), the MujocoEnv lifecycle (reset, step, close), action spec, observable modifiers, and GymWrapper and other wrappers."
+---
+
+The environment is the central interface in robosuite. Every simulation session begins by calling `robosuite.make()`, which instantiates a `MujocoEnv` subclass and wires together the robot, controller, renderer, and observable system. Once you have an environment, you interact with it through the standard `step` / `reset` / `close` loop, optionally wrapping it for gym compatibility, domain randomization, or data collection.
+
+## `robosuite.make()`
+
+Instantiates a registered robosuite environment by name. This mirrors the `gym.make()` interface.
+
+```python
+import robosuite as suite
+
+env = suite.make(
+    env_name="Lift",
+    robots="Panda",
+    has_renderer=True,
+    has_offscreen_renderer=False,
+    control_freq=20,
+)
+```
+
+<ParamField path="env_name" type="string" required>
+  Name of the registered robosuite environment to create. Must match a key in `REGISTERED_ENVS` (e.g. `"Lift"`, `"Stack"`, `"PickPlaceCan"`).
+</ParamField>
+
+<ParamField path="robots" type="string | string[]" required>
+  Robot arm(s) to instantiate. Pass a single string (e.g. `"Panda"`) for one robot, or a list (e.g. `["Panda", "Sawyer"]`) for multi-robot environments.
+</ParamField>
+
+<ParamField path="controller_configs" type="dict | dict[]">
+  Controller configuration dict(s). Each dict must conform to the composite controller config schema — see [Controller Configuration API](/api/controller). When a single dict is given it is applied to all robots. Defaults to each robot's default composite controller.
+</ParamField>
+
+<ParamField path="gripper_types" type="string | string[]" default="default">
+  Gripper model name(s). `"default"` loads the robot's built-in gripper; `None` attaches no gripper. Can be a single value or a per-robot list.
+</ParamField>
+
+<ParamField path="has_renderer" type="boolean" default="false">
+  Set to `True` to open an interactive on-screen viewer window.
+</ParamField>
+
+<ParamField path="has_offscreen_renderer" type="boolean" default="true">
+  Set to `True` to enable offscreen rendering (required for camera observations). Automatically set to `True` when `has_renderer=True` and a non-mjviewer renderer is selected.
+</ParamField>
+
+<ParamField path="render_camera" type="string | string[]" default="frontview">
+  Name of the camera to display when `has_renderer=True`. Pass `None` for the free-look (draggable) default view. A list of camera names renders multiple viewpoints simultaneously.
+</ParamField>
+
+<ParamField path="control_freq" type="integer" default="20">
+  Control frequency in Hz — how many policy actions are applied per simulated second. Higher values give finer-grained control but increase wall-clock time per episode.
+</ParamField>
+
+<ParamField path="horizon" type="integer" default="1000">
+  Maximum timesteps per episode. The environment sets `done=True` once this limit is reached (unless `ignore_done=True`).
+</ParamField>
+
+<ParamField path="use_object_obs" type="boolean" default="true">
+  Include object-state features (positions, orientations) in the observation dict.
+</ParamField>
+
+<ParamField path="use_camera_obs" type="boolean" default="true">
+  Include rendered camera images in the observation dict. Requires `has_offscreen_renderer=True` and at least one entry in `camera_names`.
+</ParamField>
+
+<ParamField path="camera_names" type="string | string[]" default="agentview">
+  Name(s) of cameras to render when `use_camera_obs=True`. Use the `"all-{type}"` convention (e.g. `"all-robotview"`) to automatically include each robot's camera of that type.
+</ParamField>
+
+<ParamField path="camera_heights" type="integer | integer[]" default="256">
+  Height in pixels of rendered camera frame(s). Provide a list to set per-camera heights.
+</ParamField>
+
+<ParamField path="camera_widths" type="integer | integer[]" default="256">
+  Width in pixels of rendered camera frame(s). Provide a list to set per-camera widths.
+</ParamField>
+
+<ParamField path="reward_shaping" type="boolean" default="false">
+  When `True`, use dense (shaped) reward. When `False`, use sparse (task-completion only) reward. Availability depends on the specific environment.
+</ParamField>
+
+<ParamField path="reward_scale" type="number" default="1.0">
+  Scalar multiplier applied to the reward returned by `step()`.
+</ParamField>
+
+<ParamField path="placement_initializer" type="ObjectPositionSampler">
+  Custom object-position sampler used to randomize object placements at episode reset. When `None`, the environment uses its default placement logic.
+</ParamField>
+
+**Returns** — a `MujocoEnv` subclass instance corresponding to `env_name`.
+
+**Raises** — `Exception` if `env_name` is not a registered environment.
+
+---
+
+## Environment lifecycle
+
+### `env.reset()`
+
+Resets the simulation and returns the initial observation.
+
+```python
+obs = env.reset()
+```
+
+If `hard_reset=True` (the default), the XML model is fully reloaded; otherwise only `sim.reset()` and internal variables are re-initialised. Returns an `OrderedDict` of observations.
+
+### `env.step(action)`
+
+Applies a control action and advances the simulation by one policy step.
+
+```python
+obs, reward, done, info = env.step(action)
+```
+
+<ParamField path="action" type="np.ndarray" required>
+  Flat numpy array whose shape matches `env.action_spec[0]`. Dimensions correspond to the robot's controller outputs (see `env.robots[0].print_action_info()`).
+</ParamField>
+
+**Returns** a 4-tuple:
+
+<ResponseField name="obs" type="OrderedDict">
+  Current observations from all active observables.
+</ResponseField>
+
+<ResponseField name="reward" type="float">
+  Scalar reward for the transition. Scaled by `reward_scale`.
+</ResponseField>
+
+<ResponseField name="done" type="boolean">
+  `True` when the episode has reached `horizon` timesteps or the task is completed.
+</ResponseField>
+
+<ResponseField name="info" type="dict">
+  Auxiliary diagnostic information (environment-specific).
+</ResponseField>
+
+**Raises** `ValueError` if called after the episode has already terminated.
+
+### `env.render()`
+
+Renders the current simulation state to the on-screen viewer. Must have `has_renderer=True`.
+
+```python
+env.render()
+```
+
+### `env.close()`
+
+Releases the viewer and simulation resources.
+
+```python
+env.close()
+```
+
+---
+
+## Observable modifiers
+
+### `env.modify_observable(observable_name, attribute, modifier)`
+
+Replaces a specific attribute of a named observable at runtime.
+
+```python
+# Disable a specific observable
+env.modify_observable("robot0_joint_pos", attribute="enabled", modifier=False)
+
+# Replace the sensor function
+env.modify_observable("robot0_eef_pos", attribute="sensor", modifier=my_custom_sensor)
+```
+
+<ParamField path="observable_name" type="string" required>
+  Name of the observable to modify. Must be a key in `env.observation_names`.
+</ParamField>
+
+<ParamField path="attribute" type="string" required>
+  Attribute to replace. One of: `"sensor"`, `"corrupter"`, `"filter"`, `"delayer"`, `"sampling_rate"`, `"enabled"`, `"active"`.
+</ParamField>
+
+<ParamField path="modifier" type="any" required>
+  New value or function for the attribute. Function signatures must match the original.
+</ParamField>
+
+---
+
+## Key properties
+
+### `env.action_spec`
+
+Returns the action space bounds as a 2-tuple of numpy arrays `(low, high)`.
+
+```python
+low, high = env.action_spec
+print("Action dim:", low.shape[0])
+```
+
+Each element is a flat array with one entry per action dimension. Clip your actions to `[low, high]` before passing them to `step()`.
+
+### `env.robots`
+
+List of `Robot` instances active in the environment.
+
+```python
+robot = env.robots[0]
+print(robot.name)       # e.g. "Panda"
+print(robot.action_dim) # e.g. 7
+```
+
+See the [Robot API](/api/robot) for the full property and method listing.
+
+### `env.observation_names`
+
+Set of all observable names registered in this environment.
+
+```python
+print(env.observation_names)
+# {'robot0_joint_pos', 'robot0_eef_pos', 'object-state', ...}
+```
+
+### `env.enabled_observables`
+
+Set of observable names whose sensors are actively computed each timestep.
+
+### `env.active_observables`
+
+Set of observable names whose values are included in the observation dict returned by `step()`.
+
+---
+
+## Wrappers
+
+Wrappers extend or adapt the base environment interface. All wrappers are importable from `robosuite.wrappers`.
+
+### `GymWrapper`
+
+Makes a robosuite environment compatible with the OpenAI Gym / Gymnasium API.
+
+```python
+from robosuite.wrappers import GymWrapper
+
+env = GymWrapper(env, keys=["robot0_proprio-state", "object-state"])
+obs, info = env.reset()
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+```
+
+<Note>
+  Requires `gymnasium` (preferred) or `gym>=0.26.0`. Install with `pip install gymnasium`.
+</Note>
+
+<ParamField path="env" type="MujocoEnv" required>
+  The robosuite environment to wrap.
+</ParamField>
+
+<ParamField path="keys" type="string[]">
+  Observation keys to concatenate into a flat vector. Defaults to `["object-state"]` plus `["robot0_proprio-state"]` if object obs are enabled.
+</ParamField>
+
+<ParamField path="flatten_obs" type="boolean" default="true">
+  When `True`, concatenates the selected observation arrays into a single 1-D vector. Set to `False` to keep the dict structure.
+</ParamField>
+
+---
+
+### `DomainRandomizationWrapper`
+
+Applies visual and physical domain randomization at each episode reset, useful for sim-to-real transfer.
+
+```python
+from robosuite.wrappers import DomainRandomizationWrapper
+
+env = DomainRandomizationWrapper(
+    env,
+    randomize_color=True,
+    randomize_lighting=True,
+    randomize_dynamics=False,
+)
+```
+
+---
+
+### `DataCollectionWrapper`
+
+Records trajectory data (observations, actions, rewards) to disk for use with offline RL or imitation learning.
+
+```python
+from robosuite.wrappers import DataCollectionWrapper
+
+env = DataCollectionWrapper(env, directory="/tmp/robosuite_data")
+```
+
+---
+
+### `DemoSamplerWrapper`
+
+Initialises episodes by replaying a prefix of a recorded demonstration, enabling learning from demonstrations.
+
+```python
+from robosuite.wrappers import DemoSamplerWrapper
+
+env = DemoSamplerWrapper(env, demo_path="path/to/demo.hdf5", need_xml=True)
+```
+
+---
+
+### `VisualizationWrapper`
+
+Enables selective visualization of robot and gripper site markers for debugging.
+
+```python
+from robosuite.wrappers import VisualizationWrapper
+
+env = VisualizationWrapper(env, indicator_configs=None)
+```

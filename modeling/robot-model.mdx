@@ -1,0 +1,132 @@
+---
+title: "Robot and Gripper Models in Robosuite"
+description: "Understand how RobotModel, ManipulatorModel, GripperModel, and RobotBaseModel represent robots, arms, grippers, and bases in MuJoCo XML."
+---
+
+Robosuite's robot modeling layer translates physical robot descriptions into composable MJCF XML trees. Each class in the hierarchy wraps one or more XML files, exposes typed accessors for joints, sites, and sensors, and provides attachment methods so you can programmatically assemble a robot with a mount and gripper before merging it into a scene.
+
+## Class hierarchy
+
+```
+RobotModel
+└── ManipulatorModel          # armed robot, mounts on a base, attaches a gripper
+    ├── Panda
+    ├── Sawyer
+    ├── UR5e
+    ├── IIWA
+    ├── Jaco
+    ├── Kinova3
+    ├── Baxter
+    ├── xArm7
+    └── ... (humanoid and legged variants)
+```
+
+All robot classes live under `robosuite.models.robots`. You can import them directly by name:
+
+```python
+from robosuite.models.robots import Panda, Sawyer, UR5e
+```
+
+## RobotModel
+
+`RobotModel` is the base class for every robot. It reads a corresponding XML file and exposes the robot's kinematic structure through properties and methods:
+
+| Member | Description |
+|---|---|
+| `dof` | Number of controllable degrees of freedom |
+| `init_qpos` | Default joint positions at reset |
+| `base_xpos_offset` | Dictionary of positional offsets for common mounting configurations |
+| `set_base_xpos(pos)` | Place the robot at a world position |
+| `set_base_ori(ori)` | Rotate the robot at its base |
+| `set_joint_attribute(attr, values)` | Batch-set any joint XML attribute |
+| `add_base(base_model)` | Attach a `RobotBaseModel` (mount, mobile base, or legs) |
+
+## ManipulatorModel
+
+`ManipulatorModel` extends `RobotModel` for armed robots with end-effectors. It adds gripper attachment and arm-specific introspection:
+
+| Member | Description |
+|---|---|
+| `add_gripper(gripper, arm_name)` | Attach a `GripperModel` to the named end-effector site |
+| `default_gripper` | Name of the default gripper for this robot |
+| `arm_type` | `"single"` or `"bimanual"` |
+| `eef_name` | Name(s) of the end-effector site(s) |
+
+### Creating a robot programmatically
+
+```python
+from robosuite.models.robots import Panda
+from robosuite.models.grippers import gripper_factory
+
+# Instantiate the robot model
+mujoco_robot = Panda()
+
+# Create a gripper and attach it to the robot's end-effector
+gripper = gripper_factory('PandaGripper')
+mujoco_robot.add_gripper(gripper)
+
+# Position the robot in the world
+mujoco_robot.set_base_xpos([0, 0, 0])
+```
+
+## GripperModel
+
+`GripperModel` reads a gripper XML file and exposes gripper-specific properties. It is attached to a `ManipulatorModel` via `add_gripper()` and is not used independently.
+
+| Member | Description |
+|---|---|
+| `dof` | Number of gripper actuator degrees of freedom |
+| `speed` | Default gripper actuation speed |
+| `init_qpos` | Default joint positions of the gripper |
+| `format_action(action)` | Map a normalized `[-1, 1]` command to gripper joint targets |
+
+### Using `gripper_factory`
+
+`gripper_factory` looks up a gripper by name and returns a configured `GripperModel` instance. All built-in grippers are registered automatically:
+
+```python
+from robosuite.models.grippers import gripper_factory
+
+# Create a standard two-finger gripper for the Panda
+gripper = gripper_factory('PandaGripper')
+
+# Create a Robotiq 85 gripper
+gripper = gripper_factory('Robotiq85Gripper')
+```
+
+<Tip>
+Pass `gripper=None` when creating a robot model if you want to simulate without a gripper. The `add_gripper()` call is optional.
+</Tip>
+
+## RobotBaseModel
+
+`RobotBaseModel` represents the physical base the robot is mounted on. There are three concrete base types:
+
+| Type | Class | Use case |
+|---|---|---|
+| Fixed mount | `MountModel` | Tabletop arm bolted to a fixed post |
+| Mobile base | `MobileBaseModel` | Wheeled base (e.g., Tiago, Spot) |
+| Legged base | `LegBaseModel` | Legged platforms |
+
+Attach a base to a robot using `RobotModel.add_base()`:
+
+```python
+from robosuite.models.robots import Panda
+from robosuite.models.bases import RobotBaseModel
+
+robot = Panda()
+# add_base selects the correct base type based on the robot's default_base property
+robot.add_base(robot.default_base)
+```
+
+Key base properties:
+
+| Property | Description |
+|---|---|
+| `top_offset` | Translation from base origin to the robot attachment point |
+| `horizontal_radius` | Approximate footprint radius for collision budgeting |
+| `naming_prefix` | Prefix applied to all MJCF body and joint names in this base |
+
+## Additional robot models
+
+The core robosuite repository includes the robots listed above. Additional models — including community-contributed robots not bundled with the main package — are available in the [robosuite-models](https://github.com/ARISE-Initiative/robosuite-models) repository. Follow the installation instructions in that repository to make additional models available to `robosuite.models.robots`.

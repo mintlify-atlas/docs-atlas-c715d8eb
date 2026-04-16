@@ -1,0 +1,328 @@
+---
+title: "Device API and Custom Input Devices"
+description: "API reference for the Device base class, built-in input devices (Keyboard, SpaceMouse, DualSense, MJGUI), and implementing custom devices."
+---
+
+The `Device` class is robosuite's abstraction for human input hardware. It converts raw device signals (key presses, 6-DOF joystick movements, gamepad inputs) into action dicts that are passed to `robot.create_action_vector()` and then to `env.step()`. All built-in devices and any custom device you write must subclass `Device`.
+
+```python
+from robosuite.devices import Device, Keyboard
+```
+
+---
+
+## Available devices
+
+| Device | Import | Notes |
+|---|---|---|
+| `Keyboard` | `from robosuite.devices import Keyboard` | Cross-platform; uses `pynput` |
+| `SpaceMouse` | `from robosuite.devices import SpaceMouse` | macOS officially supported; requires `hid` |
+| `DualSense` | `from robosuite.devices import DualSense` | macOS officially supported; requires `hid` |
+| `MJGUI` | `from robosuite.devices.mjgui import MJGUI` | MuJoCo viewer GUI device |
+
+<Warning>
+  `SpaceMouse` and `DualSense` require the `hid` Python package. Install it with `pip install -r requirements-extra.txt`. These devices are only officially supported on macOS.
+</Warning>
+
+---
+
+## Device base class
+
+`Device(env)` is an abstract base class. It manages multi-robot, multi-arm context and provides a shared `input2action()` method that converts the device state into an action dict.
+
+<ParamField path="env" type="RobotEnv" required>
+  The robosuite environment whose robots this device will control. The environment must have been reset (i.e. `env.reset()` called) before the device is used, so that `env.robots` is populated.
+</ParamField>
+
+### Abstract methods
+
+You must implement both of these in any subclass:
+
+#### `start_control()`
+
+Called once before the teleoperation loop begins. Use it to flush stale state, reset internal tracking variables, or enable the device listener.
+
+```python
+device.start_control()
+```
+
+#### `get_controller_state() -> dict`
+
+Returns a snapshot of the device's current state. The returned dict must contain the following keys:
+
+<ResponseField name="dpos" type="np.ndarray">
+  Delta position command `(3,)` — `[dx, dy, dz]` in the robot's control frame.
+</ResponseField>
+
+<ResponseField name="rotation" type="np.ndarray">
+  Absolute rotation matrix `(3, 3)` representing the current commanded orientation.
+</ResponseField>
+
+<ResponseField name="raw_drotation" type="np.ndarray">
+  Raw delta rotation `(3,)` — `[roll, pitch, yaw]` increments.
+</ResponseField>
+
+<ResponseField name="grasp" type="boolean">
+  `True` when the gripper should be closed.
+</ResponseField>
+
+<ResponseField name="reset" type="boolean">
+  `True` to signal an episode reset to the teleoperation loop.
+</ResponseField>
+
+---
+
+### `input2action(mirror_actions, goal_update_mode) -> dict | None`
+
+Converts the current device state into a per-part action dict ready for `robot.create_action_vector()`. Returns `None` when the device signals a reset.
+
+```python
+action_dict = device.input2action()
+if action_dict is None:
+    break  # reset episode
+```
+
+<ParamField path="mirror_actions" type="boolean" default="false">
+  Flips the x and y axes of `dpos` and the roll/pitch components of `raw_drotation`. Useful when viewing the robot from behind.
+</ParamField>
+
+<ParamField path="goal_update_mode" type="string" default="target">
+  How the absolute goal pose is updated each step.
+  - `"target"` — next goal is offset from the previous commanded target.
+  - `"achieved"` — next goal is offset from the current achieved end-effector pose (more stable after disturbances).
+</ParamField>
+
+**Returns** a dict with per-arm keys such as `"right_delta"`, `"right_abs"`, `"right_gripper"`, and (for mobile robots) `"base"` and `"base_mode"`. Returns `None` on reset.
+
+---
+
+## Built-in devices
+
+### Keyboard
+
+Uses `pynput` to listen for key presses. Provides 6-DOF end-effector control plus gripper open/close.
+
+```python
+from robosuite.devices import Keyboard
+
+device = Keyboard(env=env, pos_sensitivity=1.0, rot_sensitivity=1.0)
+# For mjviewer renderer, register the keypress callback:
+env.viewer.add_keypress_callback(device.on_press)
+```
+
+<ParamField path="env" type="RobotEnv" required>
+  Environment to control.
+</ParamField>
+
+<ParamField path="pos_sensitivity" type="float" default="1.0">
+  Scale factor applied to position delta commands.
+</ParamField>
+
+<ParamField path="rot_sensitivity" type="float" default="1.0">
+  Scale factor applied to rotation delta commands.
+</ParamField>
+
+**Key bindings:**
+
+| Keys | Action |
+|---|---|
+| Arrow keys | Move in the horizontal x-y plane |
+| `.` / `;` | Move vertically (z axis) |
+| `o` / `p` | Rotate yaw |
+| `y` / `h` | Rotate pitch |
+| `e` / `r` | Rotate roll |
+| `spacebar` | Toggle gripper open/close |
+| `b` | Toggle arm/base mode (mobile robots) |
+| `s` | Switch active arm (multi-arm robots) |
+| `=` | Switch active robot (multi-robot environments) |
+| `Ctrl+q` | Reset the episode |
+
+<Note>
+  On macOS, run scripts that use `Keyboard` with `sudo` (root access) to allow global key capture.
+</Note>
+
+---
+
+### SpaceMouse
+
+Reads 6-DOF input from a 3Dconnexion SpaceMouse Wireless over HID.
+
+```python
+from robosuite.devices import SpaceMouse
+
+device = SpaceMouse(env=env, pos_sensitivity=1.0, rot_sensitivity=1.0)
+```
+
+<ParamField path="env" type="RobotEnv" required>
+  Environment to control.
+</ParamField>
+
+<ParamField path="pos_sensitivity" type="float" default="1.0">
+  Scale factor for translational axes.
+</ParamField>
+
+<ParamField path="rot_sensitivity" type="float" default="1.0">
+  Scale factor for rotational axes.
+</ParamField>
+
+**Setup:**
+1. Download and install the driver from `https://www.3dconnexion.com/service/drivers.html`.
+2. Install `hidapi`: `pip install -r requirements-extra.txt`.
+3. Connect the SpaceMouse before running your script.
+
+---
+
+### DualSense
+
+Reads input from a Sony DualSense (PS5) gamepad over HID.
+
+```python
+from robosuite.devices import DualSense
+
+device = DualSense(
+    env=env,
+    pos_sensitivity=1.0,
+    rot_sensitivity=1.0,
+    reverse_xy=False,
+)
+```
+
+<ParamField path="env" type="RobotEnv" required>
+  Environment to control.
+</ParamField>
+
+<ParamField path="pos_sensitivity" type="float" default="1.0">
+  Scale factor for translational stick axes.
+</ParamField>
+
+<ParamField path="rot_sensitivity" type="float" default="1.0">
+  Scale factor for rotational stick axes.
+</ParamField>
+
+<ParamField path="reverse_xy" type="boolean" default="false">
+  Reverses the effect of the left-stick x and y axes. Enable this when the robot's left/right and front/back directions are inverted relative to your viewing angle.
+</ParamField>
+
+---
+
+### MJGUI
+
+Provides device-style control through the MuJoCo viewer GUI. Useful for scripted or programmatic teleoperation without physical hardware.
+
+```python
+from robosuite.devices.mjgui import MJGUI
+
+device = MJGUI(env=env)
+```
+
+---
+
+## Using a device in a teleoperation loop
+
+```python
+import numpy as np
+import robosuite as suite
+from robosuite.devices import Keyboard
+from robosuite.wrappers import VisualizationWrapper
+
+env = suite.make(
+    "Lift",
+    robots="Panda",
+    has_renderer=True,
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+    control_freq=20,
+    ignore_done=True,
+)
+env = VisualizationWrapper(env)
+
+device = Keyboard(env=env, pos_sensitivity=1.0, rot_sensitivity=1.0)
+env.viewer.add_keypress_callback(device.on_press)
+
+obs = env.reset()
+device.start_control()
+
+while True:
+    action_dict = device.input2action()
+
+    # None signals a reset from the device
+    if action_dict is None:
+        obs = env.reset()
+        device.start_control()
+        continue
+
+    # Select delta or absolute input depending on the active controller
+    robot = env.robots[device.active_robot]
+    active_arm = device.active_arm
+    controller_input_type = robot.part_controllers[active_arm].input_type
+
+    if controller_input_type == "delta":
+        action_dict[active_arm] = action_dict[f"{active_arm}_delta"]
+    else:
+        action_dict[active_arm] = action_dict[f"{active_arm}_abs"]
+
+    action = robot.create_action_vector(action_dict)
+    obs, reward, done, info = env.step(action)
+    env.render()
+```
+
+---
+
+## Implementing a custom device
+
+Subclass `Device` and implement `start_control()` and `get_controller_state()`.
+
+```python
+import numpy as np
+from robosuite.devices import Device
+
+
+class MyCustomDevice(Device):
+    """
+    Example custom device that always commands a constant upward motion.
+    """
+
+    def __init__(self, env):
+        super().__init__(env)
+        self._reset_flag = False
+
+    def start_control(self):
+        # Reset any internal tracking state before the loop begins
+        self._reset_internal_state()
+        self._reset_flag = False
+
+    def get_controller_state(self):
+        # Return a dict matching the required schema
+        return {
+            "dpos": np.array([0.0, 0.0, 0.01]),          # move up 1 cm per step
+            "rotation": np.eye(3),                         # keep current orientation
+            "raw_drotation": np.zeros(3),                  # no rotation
+            "grasp": False,                                # gripper open
+            "reset": self._reset_flag,
+        }
+```
+
+<Note>
+  After implementing `get_controller_state()`, you get `input2action()` for free — the base class handles the conversion from device state to action dict, including scaling and frame transforms.
+</Note>
+
+### Requirements checklist
+
+<AccordionGroup>
+  <Accordion title="start_control()">
+    - Call `super()._reset_internal_state()` to reset grasp state, active arm index, and active robot index.
+    - Reset any device-specific buffers or connection state.
+    - Must be callable multiple times (once per episode reset).
+  </Accordion>
+  <Accordion title="get_controller_state()">
+    - Must return a dict with exactly the keys: `dpos`, `rotation`, `raw_drotation`, `grasp`, `reset`.
+    - `dpos` shape must be `(3,)`.
+    - `rotation` shape must be `(3, 3)`.
+    - `raw_drotation` shape must be `(3,)` in `[roll, pitch, yaw]` order.
+    - `grasp` must be a boolean.
+    - `reset` must be a boolean; set to `True` to trigger an episode reset.
+  </Accordion>
+  <Accordion title="Optional: _postprocess_device_outputs(dpos, drotation)">
+    Override to apply device-specific scaling. The base class raises `NotImplementedError` when this is called but `input2action()` can work without it if you override `input2action()` directly.
+  </Accordion>
+</AccordionGroup>

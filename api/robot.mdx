@@ -1,0 +1,266 @@
+---
+title: "Robot Class API Reference"
+description: "API reference for robosuite's Robot class: key properties, action vector helpers, joint state accessors, end-effector state, and ALL_ROBOTS registry."
+---
+
+The `Robot` class is the simulation-side representation of a physical robot arm. It owns the composite controller, gripper models, and joint-state buffers, and provides helpers for inspecting and constructing actions. You do not instantiate `Robot` directly; robosuite creates robot instances as part of `robosuite.make()` and exposes them through `env.robots`.
+
+```python
+import robosuite as suite
+
+env = suite.make("Lift", robots="Panda", has_renderer=False)
+env.reset()
+
+robot = env.robots[0]
+print(robot.name)        # "Panda"
+print(robot.dof)         # active DoF count
+print(robot.action_dim)  # action vector length
+```
+
+---
+
+## Accessing robots
+
+### `env.robots`
+
+A list of `Robot` instances active in the current environment. Index `0` is the primary robot; multi-robot environments have additional entries.
+
+```python
+# Single robot
+robot = env.robots[0]
+
+# Multi-robot environment
+left_arm  = env.robots[0]
+right_arm = env.robots[1]
+```
+
+---
+
+## Available robots
+
+The `ALL_ROBOTS` set lists every robot registered in the current installation.
+
+```python
+from robosuite.robots import ALL_ROBOTS
+
+print(list(ALL_ROBOTS))
+```
+
+The robots bundled with the main repository are:
+
+| Robot | Class | Description |
+|---|---|---|
+| `"Panda"` | `FixedBaseRobot` | Franka Emika Panda 7-DOF arm |
+| `"Sawyer"` | `FixedBaseRobot` | Rethink Robotics Sawyer 7-DOF arm |
+| `"UR5e"` | `FixedBaseRobot` | Universal Robots UR5e 6-DOF arm |
+| `"IIWA"` | `FixedBaseRobot` | KUKA LBR iiwa 7-DOF arm |
+| `"Jaco"` | `FixedBaseRobot` | Kinova Jaco 7-DOF arm |
+| `"Kinova3"` | `FixedBaseRobot` | Kinova Gen3 7-DOF arm |
+| `"Baxter"` | `FixedBaseRobot` | Rethink Robotics Baxter dual-arm |
+| `"XArm7"` | `FixedBaseRobot` | UFACTORY xArm 7-DOF arm |
+| `"PandaDexRH"` | `FixedBaseRobot` | Panda + Dexterous right hand |
+| `"PandaDexLH"` | `FixedBaseRobot` | Panda + Dexterous left hand |
+| `"GR1"` | `LeggedRobot` | Fourier GR1 humanoid |
+| `"GR1FixedLowerBody"` | `LeggedRobot` | GR1 with fixed legs |
+| `"GR1FloatingBody"` | `LeggedRobot` | GR1 with floating base |
+| `"Tiago"` | `WheeledRobot` | PAL Robotics Tiago mobile arm |
+| `"PandaOmron"` | `WheeledRobot` | Panda on Omron mobile base |
+| `"SpotWithArm"` | `LeggedRobot` | Boston Dynamics Spot + arm |
+
+<Note>
+  Additional community robots are available from the [`robosuite_models`](https://github.com/ARISE-Initiative/robosuite_models) package.
+</Note>
+
+---
+
+## Properties
+
+### `robot.dof`
+
+Total active degrees of freedom for the robot (arm joints, not including the gripper).
+
+```python
+print(robot.dof)  # e.g. 7 for Panda
+```
+
+**Type:** `int`  
+**Source:** delegates to `robot.robot_model.dof`
+
+---
+
+### `robot.action_dim`
+
+Total dimension of the action vector expected by this robot's composite controller. Includes arm DOF plus any enabled gripper DOF.
+
+```python
+low, high = env.action_spec
+assert low.shape[0] == env.robots[0].action_dim
+```
+
+**Type:** `int`
+
+---
+
+### `robot.robot_model`
+
+The `RobotModel` instance describing the robot's kinematic structure, joint names, and MJCF XML assets.
+
+```python
+model = robot.robot_model
+print(model.naming_prefix)    # e.g. "robot0_"
+print(model.arm_joints)       # list of joint XML names
+print(model.eef_name)         # dict mapping arm -> end-effector body name
+print(model.init_qpos)        # default joint position array
+```
+
+---
+
+### `robot.composite_controller`
+
+The `CompositeController` instance that translates policy actions into low-level torque/position commands. Part controllers for individual body parts (arms, grippers, base) are nested inside.
+
+```python
+cc = robot.composite_controller
+print(cc.part_controllers.keys())
+# e.g. dict_keys(['right', 'right_gripper'])
+```
+
+---
+
+### `robot.gripper`
+
+Dict mapping arm name → `GripperModel` instance. Key is `"right"` for single-arm robots; dual-arm robots also have `"left"`.
+
+```python
+gripper = robot.gripper["right"]
+print(gripper.dof)           # gripper DOF (e.g. 2 for Panda hand)
+print(gripper.init_qpos)     # default open-hand joint positions
+```
+
+---
+
+### `robot.part_controllers`
+
+Shortcut property that delegates to `robot.composite_controller.part_controllers`. Returns an `OrderedDict` of individual body-part controllers.
+
+```python
+arm_ctrl = robot.part_controllers["right"]
+print(arm_ctrl.name)   # e.g. "OSC_POSE"
+```
+
+---
+
+## Joint state accessors
+
+### `robot._joint_positions`
+
+Current joint positions (radians) as a numpy array, read from the live simulation.
+
+```python
+qpos = robot._joint_positions   # shape (dof,)
+```
+
+**Type:** `np.ndarray`
+
+---
+
+### `robot._joint_velocities`
+
+Current joint velocities (rad/s) as a numpy array.
+
+```python
+qvel = robot._joint_velocities  # shape (dof,)
+```
+
+**Type:** `np.ndarray`
+
+---
+
+## Action utilities
+
+### `robot.print_action_info()`
+
+Prints a human-readable breakdown of the action vector dimensions and index ranges, delegating to the composite controller when available.
+
+```python
+robot.print_action_info()
+# Action Dimensions: [right: 6 dim, right_gripper: 1 dim]
+# Action Indices:    [right: 0:6, right_gripper: 6:7]
+```
+
+---
+
+### `robot.create_action_vector(action_dict)`
+
+Constructs a flat action numpy array from a dictionary of per-part actions. This is the recommended way to build structured actions without manually managing index slicing.
+
+```python
+action_dict = {
+    "right": [0.0, 0.0, 0.05, 0.0, 0.0, 0.0],   # 6-DOF delta pose
+    "right_gripper": [-1.0],                       # open gripper
+}
+action = robot.create_action_vector(action_dict)
+obs, reward, done, info = env.step(action)
+```
+
+<ParamField path="action_dict" type="dict" required>
+  Dictionary mapping body-part names (e.g. `"right"`, `"right_gripper"`, `"base"`) to numpy arrays of the appropriate dimension.
+</ParamField>
+
+**Returns** `np.ndarray` — flat action vector of shape `(action_dim,)`.
+
+---
+
+## Additional helpers
+
+### `robot.get_robot_joint_positions()`
+
+Returns joint positions for the arm joints as a numpy array (equivalent to `robot._joint_positions` but always reads from the latest sim state).
+
+### `robot.set_robot_joint_positions(jpos)`
+
+Forces robot joint positions to the given values and calls `sim.forward()`. Useful for scripted resets.
+
+```python
+import numpy as np
+robot.set_robot_joint_positions(np.zeros(robot.dof))
+```
+
+### `robot.check_q_limits()`
+
+Returns `True` if any joint is within 0.1 rad of its limit. A warning is also logged.
+
+```python
+if robot.check_q_limits():
+    print("Joint limit approaching!")
+```
+
+### `robot.get_gripper_joint_positions(gripper_arm=None)`
+
+Returns gripper joint positions as a numpy array.
+
+```python
+qpos_gripper = robot.get_gripper_joint_positions()        # default arm
+qpos_left    = robot.get_gripper_joint_positions("left")  # explicit arm
+```
+
+---
+
+## End-effector state
+
+These private properties return per-arm dictionaries keyed by arm name (`"right"`, `"left"`).
+
+| Property | Shape | Description |
+|---|---|---|
+| `robot._hand_pos` | `(3,)` | End-effector position in robot base frame |
+| `robot._hand_orn` | `(3, 3)` | End-effector orientation as rotation matrix |
+| `robot._hand_quat` | `(4,)` | End-effector orientation as quaternion |
+| `robot._hand_vel` | `(3,)` | Linear velocity of end-effector in base frame |
+| `robot._hand_ang_vel` | `(3,)` | Angular velocity of end-effector in base frame |
+| `robot.ee_force` | `(3,)` | Force at the F/T sensor on the gripper |
+| `robot.ee_torque` | `(3,)` | Torque at the F/T sensor on the gripper |
+
+```python
+pos  = robot._hand_pos["right"]
+quat = robot._hand_quat["right"]
+```

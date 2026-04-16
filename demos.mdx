@@ -1,0 +1,245 @@
+---
+title: "Demo Scripts and Feature Showcases"
+description: "Explore robosuite's demo scripts covering environment setup, controllers, domain randomization, teleoperation, video recording, and USD export."
+---
+
+Robosuite ships a collection of [demo scripts](https://github.com/ARISE-Initiative/robosuite/tree/master/robosuite/demos) that demonstrate the full breadth of its features. Each script is self-contained and runnable from the command line, making them a practical starting point for learning the APIs and exploring capabilities before building custom pipelines.
+
+<Warning>
+  Mac users who want to use the default `mjviewer` renderer must prepend `python` with `mj` when running these scripts: `mjpython demo_name.py ...`
+</Warning>
+
+<AccordionGroup>
+  <Accordion title="demo_random_action.py — environment configuration starter">
+    The recommended first script to run. It showcases the modular design of robosuite environments by letting you choose an environment, one or more robots, and a controller from the command line. The script creates an environment instance and drives the robots with uniform random actions drawn from the controller-specific action space.
+
+    All supported environments, robots, controllers, and gripper types are available through:
+    - `suite.ALL_ENVIRONMENTS`
+    - `suite.ALL_ROBOTS`
+    - `suite.ALL_PART_CONTROLLERS`
+    - `suite.ALL_GRIPPERS`
+
+    ```bash
+    python -m robosuite.demos.demo_random_action
+    ```
+  </Accordion>
+
+  <Accordion title="demo_control.py — controller testing">
+    Systematically tests each dimension of a chosen controller. For each action dimension, it applies a perturbation `test_value` from its neutral position for `steps_per_action` steps, then returns to neutral for `steps_per_rest` steps before moving on.
+
+    For example, running with the `OSC_POSE` controller produces this action sequence:
+
+    ```text
+    ***START OF DEMO***
+    ( dx,  0,  0,  0,  0,  0, grip)   -- Translation in x-direction   for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    (  0, dy,  0,  0,  0,  0, grip)   -- Translation in y-direction   for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    (  0,  0, dz,  0,  0,  0, grip)   -- Translation in z-direction   for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    (  0,  0,  0, dr,  0,  0, grip)   -- Rotation in roll (x) axis    for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    (  0,  0,  0,  0, dp,  0, grip)   -- Rotation in pitch (y) axis   for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    (  0,  0,  0,  0,  0, dy, grip)   -- Rotation in yaw (z) axis     for steps_per_action steps
+    (  0,  0,  0,  0,  0,  0, grip)   -- No movement (pause)          for steps_per_rest steps
+    ***END OF DEMO***
+    ```
+
+    Expected behavior per controller:
+
+    | Controller | Expected behavior |
+    | :--- | :--- |
+    | `OSC_POSE` | Sequential linear motion in x, y, z then sequential rotation about x, y, z (global frame) |
+    | `OSC_POSITION` | Sequential linear motion in x, y, z (global frame) |
+    | `IK_POSE` | Sequential linear motion then rotation relative to the local end-effector frame |
+    | `JOINT_POSITION` | Joints move sequentially in a controlled fashion |
+    | `JOINT_VELOCITY` | Joints move sequentially in a controlled fashion |
+    | `JOINT_TORQUE` | Lethargic response; a neutral torque of 0 does not guarantee a stable robot at non-zero velocity |
+  </Accordion>
+
+  <Accordion title="demo_domain_randomization.py — domain randomization">
+    Demonstrates visual domain randomization by wrapping an environment with `DomainRandomizationWrapper`. At each reset (or at a configurable interval), the wrapper randomizes colors, textures, and camera viewpoints to improve policy generalization and sim-to-real transfer.
+
+    ```python
+    from robosuite.wrappers import DomainRandomizationWrapper
+
+    env = DomainRandomizationWrapper(env)
+    ```
+  </Accordion>
+
+  <Accordion title="demo_sensor_corruption.py — sensor realism">
+    Shows how to use the `Observable` API to model real-world sensor imperfections, including:
+
+    - **Noise**: Gaussian or uniform corruption added to sensor readings
+    - **Delay**: Variable lag before observations are returned
+    - **Sampling frequency**: Observations returned at a configurable rate lower than the simulation step rate
+
+    These techniques improve policy robustness and facilitate sim-to-real transfer, as described in [Zhu et al. RSS 2018](https://arxiv.org/abs/1802.09564) and [Tan et al. RSS 2018](https://arxiv.org/abs/1804.10332).
+  </Accordion>
+
+  <Accordion title="demo_gripper_selection.py — gripper selection">
+    Shows how to specify a gripper for an environment using the `gripper_type` keyword argument. The full set of available grippers is in `robosuite.ALL_GRIPPERS`.
+
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        env_name="Lift",
+        robots="Panda",
+        gripper_types="RobotiqThreeFingerGripper",
+        has_renderer=True,
+        has_offscreen_renderer=False,
+        use_camera_obs=False,
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="demo_gripper_interaction.py — procedural generation">
+    Illustrates how to import grippers into a scene and make them interact with objects using actuators. It also demonstrates how to procedurally generate a scene using the MJCF utility functions in the Modeling APIs — useful for building custom environments from scratch.
+  </Accordion>
+
+  <Accordion title="demo_collect_and_playback_data.py — trajectory recording and replay">
+    Shows how to record robot rollout trajectories with `DataCollectionWrapper` and replay them. The wrapper stores environment states as `.npz` files (default path: `/tmp`). During playback, it loads the stored states and resets the simulator to each one in sequence.
+
+    ```bash
+    python demo_collect_and_playback_data.py --environment Door
+    ```
+  </Accordion>
+
+  <Accordion title="demo_gym_functionality.py — OpenAI Gym APIs">
+    Demonstrates how to wrap a robosuite environment with `GymWrapper` to expose the standard OpenAI Gym interface (`env.reset()`, `env.step(action)`, `env.observation_space`, `env.action_space`). This makes it compatible with RL pipelines such as OpenAI Baselines.
+
+    ```python
+    from robosuite.wrappers import GymWrapper
+
+    env = GymWrapper(
+        suite.make(
+            env_name="Lift",
+            robots="Panda",
+            use_camera_obs=False,
+            has_offscreen_renderer=False,
+            has_renderer=True,
+            reward_shaping=True,
+            control_freq=20,
+        )
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="demo_device_control.py — teleoperation">
+    Shows how to teleoperate a robot with a physical input device. Select the device with the `--device` argument: `keyboard`, `spacemouse`, `dualsense`, or `mjgui`. Use `--pos_sensitivity` and `--rot_sensitivity` to tune input gain.
+
+    <Tabs>
+      <Tab title="Single-arm">
+        ```bash
+        python demo_device_control.py --environment PickPlaceCan --robots Sawyer
+        ```
+      </Tab>
+      <Tab title="Two-arm bimanual">
+        ```bash
+        python demo_device_control.py --environment TwoArmLift --robots Tiago
+        ```
+      </Tab>
+      <Tab title="Two-arm parallel">
+        ```bash
+        python demo_device_control.py --environment TwoArmLift --robots Sawyer Sawyer --config parallel
+        ```
+      </Tab>
+    </Tabs>
+
+    See [Teleoperation Devices](/devices) for the full controls reference.
+  </Accordion>
+
+  <Accordion title="demo_video_recording.py — video recording">
+    Records an MP4 video of a robot rollout using offscreen rendering and the `imageio` library. Useful for generating qualitative evaluation videos of trained policies.
+
+    ```bash
+    python demo_video_recording.py --environment Lift --robots Panda
+    ```
+  </Accordion>
+
+  <Accordion title="demo_renderers.py — rendering options">
+    Shows how to select different renderers when creating an environment. The `--renderer` flag accepts `mujoco` or `default`.
+
+    ```bash
+    python demo_renderers.py --renderer default
+    ```
+  </Accordion>
+
+  <Accordion title="demo_usd_export.py — USD and Omniverse export">
+    Lets you teleoperate a robot and save the collected trajectory as a USD file for rendering in NVIDIA Omniverse, Isaac Sim, or Blender.
+
+    ### Installing dependencies
+
+    ```bash
+    pip install usd-core pillow tqdm
+    ```
+
+    ### USD export workflow
+
+    <Steps>
+      <Step title="Create a robosuite environment">
+        Instantiate your environment as usual. Each environment exposes `env.sim.model._model` and `env.sim.data._data`, which the exporter needs.
+
+        ```python
+        import robosuite as suite
+        from robosuite.utils.usd import exporter
+
+        env = suite.make(
+            env_name="Lift",
+            robots="Panda",
+            has_renderer=False,
+            has_offscreen_renderer=False,
+            use_camera_obs=False,
+        )
+
+        model = env.sim.model._model
+        data = env.sim.data._data
+        ```
+      </Step>
+      <Step title="Create a USDExporter">
+        Pass the MjModel instance and configure output options:
+
+        ```python
+        exp = exporter.USDExporter(
+            model=model,
+            output_directory_name="usd_demo",
+        )
+        ```
+
+        Key constructor arguments:
+
+        | Argument | Description |
+        | :--- | :--- |
+        | `model` | (Required) MjModel instance from the environment |
+        | `max_geom` | Maximum number of geoms to render per scene. Auto-detected if `None`. |
+        | `output_directory_name` | Root directory for outputted frames and assets |
+        | `light_intensity` | Default intensity of lights in the external renderer |
+        | `shareable` | Use relative asset paths to allow file sharing across users |
+        | `online` | Set to `True` for Isaac Sim online rendering. Requires `shareable=False`. |
+        | `framerate` | Framerate of the exported scene |
+        | `camera_names` | List of fixed cameras defined in the MuJoCo model to render |
+        | `verbose` | Print progress updates |
+      </Step>
+      <Step title="Record frames">
+        Call `update_scene` after each simulation step to capture the current pose of all geoms:
+
+        ```python
+        obs = env.reset()
+        for _ in range(100):
+            action = env.action_space.sample()
+            obs, _, _, _ = env.step(action)
+            exp.update_scene(data)
+        ```
+      </Step>
+      <Step title="Save the trajectory">
+        Save the full trajectory as a USD file. Supported formats are `.usd`, `.usda`, and `.usdc`.
+
+        ```python
+        exp.save_scene(filetype="usd")
+        ```
+      </Step>
+    </Steps>
+  </Accordion>
+</AccordionGroup>

@@ -1,0 +1,163 @@
+---
+title: "Benchmarking Robot Learning with Robosuite"
+description: "Use robosuite's standardized environments, reward functions, and Gym-compatible interface to run reproducible RL and imitation learning benchmarks."
+---
+
+Reproducible benchmarking is fundamental to making progress in robot learning research. Robosuite provides a standardized set of manipulation environments with consistent reward functions, episode termination rules, and a Gym-compatible interface — so results across algorithms and papers can be directly compared.
+
+## Environments
+
+Robosuite includes 11 manipulation environments spanning single-arm and bimanual tasks, from basic pick-and-place to long-horizon assembly:
+
+<AccordionGroup>
+  <Accordion title="Single-arm tasks (7)">
+    | Environment | Description |
+    |---|---|
+    | `Lift` | Pick up a small cube from a tabletop |
+    | `Stack` | Stack one cube on top of another |
+    | `NutAssembly` | Fit a nut onto a peg (square or round variants) |
+    | `PickPlace` | Pick objects from bins and place them into target regions |
+    | `Door` | Grasp a handle and open a hinged door |
+    | `Wipe` | Sweep markers off a tabletop surface |
+    | `ToolHang` | Hang a tool on a rack — a long-horizon dexterous task |
+  </Accordion>
+  <Accordion title="Two-arm tasks (4)">
+    | Environment | Description |
+    |---|---|
+    | `TwoArmLift` | Two robots cooperatively lift a pot by its handles |
+    | `TwoArmPegInHole` | One arm holds a board while the other inserts a peg |
+    | `TwoArmHandover` | One arm picks an object and hands it to the other |
+    | `TwoArmTransport` | Two arms cooperatively transport a payload to a target location |
+  </Accordion>
+</AccordionGroup>
+
+## Reward structure
+
+Each environment provides both sparse and dense reward signals, selectable at environment creation time:
+
+<Tabs>
+  <Tab title="Sparse rewards">
+    The environment returns a reward of `1.0` only when the task is successfully completed, and `0.0` otherwise. Sparse rewards are the standard for fair algorithm comparison but require efficient exploration.
+
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        "Lift",
+        robots="Panda",
+        reward_shaping=False,  # sparse reward
+    )
+    ```
+  </Tab>
+  <Tab title="Dense rewards">
+    The environment returns a shaped reward that provides continuous feedback toward task completion (e.g., distance to object, gripper alignment). Dense rewards accelerate early training but may not reflect the true task objective.
+
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        "Lift",
+        robots="Panda",
+        reward_shaping=True,  # dense shaped reward
+    )
+    ```
+
+    <Tip>
+      Use `reward_shaping=True` to get an RL agent off the ground during initial development. Switch to sparse rewards for final benchmarking to ensure comparability with published results.
+    </Tip>
+  </Tab>
+</Tabs>
+
+Robosuite environments normalize rewards by `reward_scale / max_reward` when `reward_scale` is set (default `1.0`). For example, the Lift environment returns a raw sparse reward of `2.25` on success, which is normalized to `1.0` with the default `reward_scale=1.0`. This keeps reward magnitudes consistent across environments.
+
+## Episode termination
+
+Robosuite environments use a **fixed-horizon** termination rule: episodes end after a set number of steps regardless of task success. This design choice ensures that:
+
+- Every episode has the same length, making returns directly comparable across algorithms
+- The policy cannot rely on early termination as a reward signal
+- Batched rollouts have predictable lengths for off-policy RL buffers
+
+The `horizon` parameter sets the episode length at environment creation time (default: 500 steps).
+
+## RL training loop
+
+Robosuite environments expose a standard `step` / `reset` interface. The following is a complete minimal RL training loop:
+
+```python
+import robosuite as suite
+import numpy as np
+
+env = suite.make(
+    "Lift",
+    robots="Panda",
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+    use_object_obs=True,
+    reward_shaping=True,
+    horizon=500,
+)
+
+obs = env.reset()
+episode_return = 0.0
+num_episodes = 0
+
+for step in range(100_000):
+    # Sample a random action — replace with your policy
+    action = np.random.uniform(
+        low=env.action_spec[0],
+        high=env.action_spec[1],
+    )
+
+    obs, reward, done, info = env.step(action)
+    episode_return += reward
+
+    if done:
+        print(f"Episode {num_episodes} return: {episode_return:.2f}")
+        obs = env.reset()
+        episode_return = 0.0
+        num_episodes += 1
+
+env.close()
+```
+
+## GymWrapper for standard RL libraries
+
+Most RL libraries (Stable-Baselines3, CleanRL, RLlib, etc.) expect a Gymnasium-compatible environment. `GymWrapper` provides this interface:
+
+```python
+import robosuite as suite
+from robosuite.wrappers import GymWrapper
+
+env = suite.make(
+    "Lift",
+    robots="Panda",
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+    use_object_obs=True,
+    reward_shaping=True,
+)
+env = GymWrapper(env)
+
+# env is now compatible with Gymnasium / gym APIs
+obs, info = env.reset()
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+```
+
+<Note>
+`GymWrapper` requires `gymnasium` (or `gym>=0.26.0`) to be installed. Install it with `pip install gymnasium`.
+</Note>
+
+## Integration with robomimic
+
+For imitation learning benchmarks, the [robomimic](https://arise-initiative.github.io/robomimic-web/) framework consumes robosuite HDF5 demonstration datasets directly and provides reference implementations of BC, BCQ, CQL, IQL, and HBC. See the [demonstrations page](/algorithms/demonstrations) for how to collect and structure datasets for use with robomimic.
+
+## Published benchmarks
+
+The robosuite v1.0 benchmark evaluated [Soft Actor-Critic (SAC)](https://arxiv.org/abs/1812.05905) across all nine single-arm environments using two robots (`Panda`, `Sawyer`) and two controllers (`OSC_POSE`, `JOINT_VELOCITY`). Key findings:
+
+- SAC solves `Lift`, `Door`, and `TwoArmPegInHole` within 500 epochs (500 steps/episode)
+- Operational space control (`OSC_POSE`) consistently outperforms joint velocity control, particularly in early training
+- Remaining environments require more sample-efficient exploration strategies
+
+Full training curves, hyperparameters, and reproduction code are available in the [robosuite-benchmark repository](https://github.com/ARISE-Initiative/robosuite-benchmark). For recommended baselines, use the Panda robot with `OSC_POSE` controller — these are the blue curves in the benchmark figure and represent the standard comparison point for new algorithms.

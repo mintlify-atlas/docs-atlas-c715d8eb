@@ -1,0 +1,113 @@
+---
+title: "Arenas: Defining the Robot Workspace"
+description: "Learn how Arena subclasses define the physical workspace in robosuite, including tables, bins, cameras, and origin placement for every simulation scene."
+---
+
+An `Arena` defines the static physical workspace for a robosuite simulation: the ground plane, any fixture geometry (tables, bins, pegs, wipe surfaces), and the placement of cameras and lighting. Every robosuite environment includes exactly one arena, and the arena's XML is merged into the `Task` model alongside the robot and object models.
+
+## The Arena base class
+
+`robosuite.models.arenas.Arena` provides three core methods that all arena subclasses inherit:
+
+| Method | Description |
+|---|---|
+| `__init__(xml_path)` | Load the arena's base MJCF from `xml_path` |
+| `set_origin(offset)` | Translate the entire arena by a 3-element `[x, y, z]` offset |
+| `set_camera(camera_name, pos, quat)` | Position and orient a named camera body within the arena |
+
+`set_origin` is the primary way to position the arena relative to the robot. Typically you place the robot at the world origin and offset the arena to put the table or workspace at the correct distance.
+
+## Available arenas
+
+Robosuite ships with six arena classes, all importable from `robosuite.models.arenas`:
+
+<AccordionGroup>
+  <Accordion title="TableArena">
+    Provides a flat rectangular table surface and a floor plane. The most common arena for single-arm tabletop manipulation tasks.
+
+    Key constructor arguments:
+    - `table_full_size` — `(x, y, z)` half-extents of the table (default `(0.8, 0.8, 0.05)`)
+    - `table_friction` — `(sliding, torsional, rolling)` friction coefficients
+    - `table_offset` — `(x, y, z)` position of the table centre relative to the arena origin
+
+    Extra method: `table_top_abs` property returns the absolute world-frame position of the table surface.
+
+    Extra method: `configure_location()` sets the table's position and orientation after construction.
+  </Accordion>
+
+  <Accordion title="BinsArena">
+    Provides two adjacent open-top bins on a table, used in the `PickPlace` and `BinsPicking` tasks.
+
+    `configure_location()` adjusts the bin positions after initialization.
+  </Accordion>
+
+  <Accordion title="PegsArena">
+    Provides a table with two upright cylindrical pegs, used in the `NutAssembly` task family.
+  </Accordion>
+
+  <Accordion title="WipeArena">
+    Provides a table surface with a dirt/marker region the robot must wipe. Includes sampling helpers:
+    - `sample_start_pos()` — random start position for the wipe path
+    - `sample_path_pos(start)` — random endpoint for the wipe path
+    - `reset_arena(sim)` — respawn the dirt markers at episode reset
+  </Accordion>
+
+  <Accordion title="MultiTableArena">
+    Provides multiple table surfaces in a single scene. Used for dual-arm or multi-robot tasks. Exposes `_add_table()` to register each table and `configure_location()` for positioning.
+  </Accordion>
+
+  <Accordion title="EmptyArena">
+    Just a ground plane and visual walls, with no fixtures. Use this as a starting point for fully custom workspace layouts.
+  </Accordion>
+</AccordionGroup>
+
+## Instantiating a TableArena
+
+```python
+from robosuite.models.arenas import TableArena
+
+mujoco_arena = TableArena(
+    table_full_size=(0.8, 0.8, 0.05),
+    table_friction=(1.0, 0.005, 0.0001),
+)
+
+# Shift the arena so the table edge sits 0.8 m in front of the robot
+mujoco_arena.set_origin([0.8, 0, 0])
+```
+
+After calling `set_origin`, merge the arena into your world model:
+
+```python
+world.merge(mujoco_arena)
+```
+
+## Placing cameras
+
+Use `set_camera()` to position any camera that is defined in the arena's XML. Pass the camera's name (as declared in the MJCF), a position vector, and a quaternion orientation:
+
+```python
+import numpy as np
+
+# Position the agentview camera 1.5 m above the table, angled downward
+mujoco_arena.set_camera(
+    camera_name="agentview",
+    pos=[0.5, 0, 1.5],
+    quat=[0.653, 0.271, 0.271, 0.653],  # wxyz quaternion
+)
+```
+
+<Note>
+Camera names must match the `<camera>` body names in the arena's underlying XML file. The standard arenas pre-define cameras named `agentview`, `birdview`, and `frontview`. Custom arenas can define any camera names you choose.
+</Note>
+
+## Setting the arena origin
+
+`set_origin` translates the arena's root body by the given offset. This is the standard pattern for all robosuite environments: place the robot at `[0, 0, 0]` and offset the arena so that the workspace is at the correct relative position:
+
+```python
+# Robot at origin, table 0.8 m forward
+mujoco_robot.set_base_xpos([0, 0, 0])
+mujoco_arena.set_origin([0.8, 0, 0])
+```
+
+For dual-arm setups with `MultiTableArena`, call `set_origin` once and use `configure_location()` on each table to fine-tune individual table positions within the arena's local frame.

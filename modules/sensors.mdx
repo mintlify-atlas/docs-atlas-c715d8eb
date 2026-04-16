@@ -1,0 +1,121 @@
+---
+title: "Sensor Observations and the Robosuite Observable API"
+description: "Robosuite's Observable class models realistic sensor pipelines: sample ground-truth data, apply corruption and filtering, and set per-sensor delays."
+---
+
+Sensors in robosuite give an agent feedback from the simulation. MuJoCo provides low-level access to raw simulation data, but robosuite wraps this in the `Observable` class API to model realistic sensing: each observable runs ground-truth data through a configurable corruption function and filter before it appears in the observation dictionary returned by `env.step()`.
+
+## MuJoCo-native sensors
+
+The simulator exposes several physical signal types:
+
+<AccordionGroup>
+  <Accordion title="Joint sensors">
+    Joint sensors report the state of each robot joint — position and velocity. In MuJoCo these values are resolved by the simulator from actuation forces rather than measured by dedicated sensors. Access them through the robot API as properties:
+
+    ```python
+    q_pos = env.robots[0]._joint_positions   # joint positions
+    q_vel = env.robots[0]._joint_velocities  # joint velocities
+    ```
+
+    These properties are **not** accessed via `get_sensor_measurement()`.
+  </Accordion>
+  <Accordion title="Force-torque sensors">
+    A 6-axis force-torque sensor is included by default at the wrist of every gripper model. Raw readings can be polled by name:
+
+    ```python
+    ft_reading = env.sim.data.get_sensor_measurement("gripper0_force_ee")
+    ```
+  </Accordion>
+  <Accordion title="Cameras">
+    Cameras are defined in robot and arena XML models and can be attached to any body. Camera properties — pose, field of view, and resolution — are set when the environment is created. Images are not queried directly; specify which cameras you want at environment creation time and their frames appear automatically in the observation dictionary.
+
+    ```python
+    env = robosuite.make(
+        "Lift",
+        robots="Panda",
+        has_offscreen_renderer=True,
+        use_camera_obs=True,
+        camera_names="agentview",
+        camera_heights=84,
+        camera_widths=84,
+    )
+    obs = env.reset()
+    image = obs["agentview_image"]  # shape: (84, 84, 3)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## The Observable class pipeline
+
+Each observable models a single sensor reading and runs it through three stages:
+
+```
+ground truth  →  sensor()  →  corrupter()  →  filter()  →  observation dict
+```
+
+| Stage | Purpose |
+|---|---|
+| `sensor` | Reads the ground-truth value from the simulation (e.g. body position, camera frame) |
+| `corrupter` | Applies noise or other distortions to simulate real-world sensor imperfections |
+| `filter` | Smooths or otherwise post-processes the corrupted value |
+
+Each observable also has:
+
+- **`sampling_rate`**: How often (relative to the control frequency) the observable is sampled. Set to match the real-world sensor's polling rate.
+- **`delayer`**: A function that introduces a delay before the sensor reading appears in the observation, simulating transmission or processing latency.
+
+## Observation dictionary structure
+
+At each `env.step()`, robosuite collects all active observables and returns them in a flat dictionary. Entries ending in `-state` are concatenations of all observables sharing that modality:
+
+```python
+{
+    "frontview_image": np.array(...),                   # modality: "image"
+    "frontview_depth": np.array(...),                   # modality: "image"
+    "frontview_segmentation_instance": np.array(...),   # modality: "image"
+    "robot0_joint_pos": np.array(...),                  # modality: "robot0_proprio"
+    "robot0_gripper_pos": np.array(...),                # modality: "robot0_proprio"
+    "image-state": np.array(...),                       # concatenation of all image observations
+    "robot0_proprio-state": np.array(...),              # concatenation of all robot0_proprio observations
+}
+```
+
+<Note>
+`image-state` is disabled by default for memory efficiency. Enable it by toggling `CONCATENATE_IMAGES` in `robosuite/macros.py`.
+</Note>
+
+## Modifying observables at runtime
+
+You can change any observable's properties after the environment is created using `env.modify_observable()`:
+
+```python
+import numpy as np
+
+# Add Gaussian noise to joint position readings
+env.modify_observable(
+    observable_name="robot0_joint_pos",
+    attribute="corrupter",
+    modifier=lambda obs: obs + np.random.normal(0, 0.01, obs.shape),
+)
+
+# Reduce the sampling rate of a camera to simulate a slow sensor
+env.modify_observable(
+    observable_name="agentview_image",
+    attribute="sampling_rate",
+    modifier=0.5,  # sample at half the control frequency
+)
+
+# Disable an observable entirely
+env.modify_observable(
+    observable_name="robot0_gripper_pos",
+    attribute="active",
+    modifier=False,
+)
+```
+
+## Sensor randomization for sim-to-real
+
+The `corrupter` and `delayer` components of each observable are the primary hooks for sim-to-real domain randomization. By randomizing noise distributions and sensor delays at training time, policies become more robust to real-world sensing imperfections.
+
+For more details on visual and dynamics randomization alongside sensor randomization, see the [sim-to-real](/algorithms/sim-to-real) page.

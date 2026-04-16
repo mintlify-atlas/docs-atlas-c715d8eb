@@ -1,0 +1,84 @@
+---
+title: "Robosuite: Robot Learning Simulation Framework"
+description: "Robosuite is a MuJoCo-powered robot learning framework with standardized manipulation tasks, 10+ robot models, and modular APIs for RL research."
+---
+
+Robosuite is a simulation framework powered by the [MuJoCo](https://mujoco.org/) physics engine, designed to accelerate research at the intersection of AI and robotics. It provides a standardized set of manipulation benchmark tasks, a modular design for building custom environments, and high-quality robot controllers — all in one package. Originally developed at Stanford's Vision and Learning Lab (SVL), robosuite is now actively maintained and used by research groups at SVL, UT Austin's RPL lab, and NVIDIA GEAR.
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install robosuite via pip or from source. Supports macOS, Linux, and Windows.
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first simulation in minutes with a working code example.
+  </Card>
+  <Card title="Environments" icon="cube" href="/modules/environments">
+    Explore standardized manipulation tasks for benchmarking and RL research.
+  </Card>
+  <Card title="Robots & Controllers" icon="robot" href="/modules/robots">
+    10+ robot models with composite controllers for whole-body and arm control.
+  </Card>
+  <Card title="Modeling APIs" icon="wrench" href="/modeling/overview">
+    Build custom environments with modular robot, arena, and object APIs.
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/environment">
+    Full Python API reference for environments, robots, controllers, and models.
+  </Card>
+</CardGroup>
+
+## What robosuite offers
+
+Robosuite v1.5 includes everything you need to develop and benchmark robot learning algorithms:
+
+- **Standardized tasks**: 11 manipulation environments spanning single-arm and two-arm tasks, with dense and sparse reward functions for RL
+- **Diverse robot models**: 10 commercially-available robots including humanoids (GR1), mobile manipulators (Spot, Tiago), and classic arms (Panda, Sawyer, UR5e, IIWA, Jaco, Kinova3, Baxter)
+- **Composite controllers**: OSC, joint-space, IK, and whole-body control with configurable impedance
+- **Multi-modal sensing**: RGB cameras, depth maps, segmentation, proprioception, and force-torque sensors
+- **Human demonstrations**: Teleoperation with keyboard, SpaceMouse, DualSense, and MuJoCo GUI, with HDF5 dataset export
+- **Sim-to-real tools**: Visual, dynamics, and sensor domain randomization
+- **Photorealistic rendering**: NVIDIA Isaac Sim integration with ray tracing and path tracing
+
+## Getting started
+
+<Steps>
+  <Step title="Install robosuite">
+    ```bash
+    pip install robosuite
+    ```
+  </Step>
+  <Step title="Run a demo">
+    ```bash
+    python -m robosuite.demos.demo_random_action
+    ```
+  </Step>
+  <Step title="Create your first environment">
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        env_name="Lift",
+        robots="Panda",
+        has_renderer=True,
+        has_offscreen_renderer=False,
+        use_camera_obs=False,
+    )
+    obs = env.reset()
+    ```
+  </Step>
+  <Step title="Train a policy or collect demonstrations">
+    Use the Gym-compatible `env.step(action)` interface with any RL framework, or collect human demonstrations via teleoperation for imitation learning.
+  </Step>
+</Steps>
+
+## Citation
+
+If you use robosuite in your research, please cite the white paper:
+
+```bibtex
+@inproceedings{robosuite2020,
+  title={robosuite: A Modular Simulation Framework and Benchmark for Robot Learning},
+  author={Yuke Zhu and Josiah Wong and Ajay Mandlekar and Roberto Mart\'{i}n-Mart\'{i}n and Abhishek Joshi and Kevin Lin and Abhiram Maddukuri and Soroush Nasiriany and Yifeng Zhu},
+  booktitle={arXiv preprint arXiv:2009.12293},
+  year={2020}
+}
+```

@@ -1,0 +1,330 @@
+---
+title: "MujocoObject and Procedural Generation API"
+description: "API reference for MujocoObject, primitive object generators, CompositeObject, and placement samplers used to define manipulable objects in robosuite."
+---
+
+Objects in robosuite are represented by the `MujocoObject` hierarchy. Objects can be loaded from pre-authored XML assets (`MujocoXMLObject`) or generated procedurally at runtime (`MujocoGeneratedObject`). Primitive shapes — balls, boxes, cylinders, and capsules — provide the fastest path to a manipulable object; `CompositeObject` and `CompositeBodyObject` let you assemble multi-piece objects from those primitives. All objects are placed into the simulation via `Task.merge_objects()`, which calls `get_obj()` on each object and appends the returned XML element to the world body.
+
+## MujocoObject
+
+`MujocoObject` is the abstract base class for all simulation objects. It defines the common interface for accessing geometry, joints, sites, and sensors regardless of whether the object comes from XML or procedural generation.
+
+<ParamField path="obj_type" type="str" default='"all"'>
+  Controls which geom groups are generated or extracted. One of:
+
+  - `"collision"` — group 0 geoms only (used by the physics engine, not visualized)
+  - `"visual"` — group 1 geoms only (visualized, no physics)
+  - `"all"` — both collision and visual geoms
+</ParamField>
+
+<ParamField path="duplicate_collision_geoms" type="bool" default="True">
+  When `True`, each collision geom automatically gets a paired visual geom copy. This ensures the object looks correct in the renderer while still having separate physics geometry.
+</ParamField>
+
+### get_obj()
+
+Returns the generated or extracted object as an XML `Element`. Call this when you need to insert the object into a world body manually.
+
+```python
+obj_element = my_object.get_obj()
+# obj_element is an xml.etree.ElementTree.Element
+```
+
+The `Task` class calls this internally in `merge_objects()` — you only need `get_obj()` directly when assembling a scene without `Task`.
+
+### merge_assets()
+
+Merges assets (meshes, textures, materials) from another model into this object's asset tree. Called automatically when objects are merged into a `Task`.
+
+```python
+task.merge_assets(my_object)
+```
+
+## Primitive objects
+
+Primitive objects are the simplest way to add a manipulable object to a scene. All primitive classes inherit from `PrimitiveObject` (which itself inherits from `MujocoGeneratedObject` → `MujocoObject`). They share a common set of constructor parameters in addition to their shape-specific `size` parameter.
+
+### Shared parameters
+
+<ParamField path="name" type="str" required>
+  Unique name for this object instance. Used as the naming prefix for all generated bodies, joints, and geoms.
+</ParamField>
+
+<ParamField path="rgba" type="list[float] | None" default="None">
+  RGBA color as a 4-element list, e.g. `[1, 0, 0, 1]` for opaque red. If `None`, uses the default geom color.
+</ParamField>
+
+<ParamField path="material" type="CustomMaterial | None" default="None">
+  A `CustomMaterial` instance defining texture and reflectance properties. Takes priority over `rgba` when specified.
+</ParamField>
+
+<ParamField path="density" type="float | None" default="None">
+  Object density in kg/m³. If `None`, MuJoCo uses its default value.
+</ParamField>
+
+<ParamField path="friction" type="list[float] | None" default="None">
+  Sliding, torsional, and rolling friction coefficients, e.g. `[1.0, 0.005, 0.0001]`.
+</ParamField>
+
+<ParamField path="joints" type="list[dict] | str | None" default='"default"'>
+  Joint specification for the object. Use `"default"` for a single free joint, `None` for no joints (fixed object), or a list of joint attribute dicts.
+</ParamField>
+
+<ParamField path="obj_type" type="str" default='"all"'>
+  Which geom groups to generate. See `MujocoObject.obj_type` for valid values.
+</ParamField>
+
+<ParamField path="duplicate_collision_geoms" type="bool" default="True">
+  Whether to auto-generate a visual geom paired to each collision geom.
+</ParamField>
+
+### BallObject
+
+A sphere. Size is defined by a single radius.
+
+<ParamField path="size" type="list[float] | None" default="None">
+  1-element list: `[radius]`. If `None`, a random size is sampled between `size_min` (default `[0.03]`) and `size_max` (default `[0.07]`).
+</ParamField>
+
+```python
+from robosuite.models.objects.primitive import BallObject
+
+ball = BallObject(
+    name="red_ball",
+    size=[0.04],          # radius = 4 cm
+    rgba=[1, 0, 0, 1],
+)
+```
+
+### BoxObject
+
+A rectangular box. Size is defined by half-extents along each axis.
+
+<ParamField path="size" type="list[float] | None" default="None">
+  3-element list: `[half_x, half_y, half_z]`. If `None`, sampled between `[0.03, 0.03, 0.03]` and `[0.07, 0.07, 0.07]`.
+</ParamField>
+
+```python
+from robosuite.models.objects.primitive import BoxObject
+
+box = BoxObject(
+    name="green_box",
+    size=[0.05, 0.05, 0.05],  # 10 cm cube (half-extents)
+    rgba=[0, 1, 0, 1],
+)
+```
+
+### CylinderObject
+
+A cylinder. Size is defined by radius and half-length. Uses tighter default friction and solver settings for better contact stability.
+
+<ParamField path="size" type="list[float] | None" default="None">
+  2-element list: `[radius, half_length]`. If `None`, sampled between `[0.03, 0.03]` and `[0.07, 0.07]`.
+</ParamField>
+
+```python
+from robosuite.models.objects.primitive import CylinderObject
+
+cylinder = CylinderObject(
+    name="blue_cylinder",
+    size=[0.03, 0.06],    # radius = 3 cm, half-length = 6 cm
+    rgba=[0, 0, 1, 1],
+)
+```
+
+<Note>
+`CylinderObject` overrides the default `friction` (`[1, 0.01, 0.001]`), `solref` (`[0.01, 0.5]`), and `joints` settings compared to other primitives, to improve contact stability with cylindrical shapes.
+</Note>
+
+### CapsuleObject
+
+A capsule (cylinder with hemispherical end caps). Size is defined by radius and half-length of the cylindrical portion.
+
+<ParamField path="size" type="list[float] | None" default="None">
+  2-element list: `[radius, half_length]`. The total height including caps is `2 * (radius + half_length)`. If `None`, sampled between `[0.03, 0.03]` and `[0.07, 0.07]`.
+</ParamField>
+
+```python
+from robosuite.models.objects.primitive import CapsuleObject
+
+capsule = CapsuleObject(
+    name="capsule_obj",
+    size=[0.03, 0.05],    # radius = 3 cm, half-length = 5 cm
+    rgba=[1, 0.5, 0, 1],
+)
+```
+
+## CompositeObject
+
+`CompositeObject` lets you build a single rigid object from multiple primitive geoms — all merged into one MuJoCo body. This is distinct from `CompositeBodyObject` (which creates articulated multi-body assemblies).
+
+```python
+from robosuite.models.objects import CompositeObject
+from robosuite.utils.mjcf_utils import new_geom
+
+hammer = CompositeObject(
+    name="hammer",
+    total_size=[0.15, 0.05, 0.05],
+    geoms=[
+        new_geom("box",   size=[0.005, 0.005, 0.075], pos=[0, 0, 0]),      # handle
+        new_geom("box",   size=[0.05,  0.025, 0.015], pos=[0, 0, 0.075]),  # head
+    ],
+    joints="default",
+)
+```
+
+<ParamField path="name" type="str" required>
+  Name of the composite object.
+</ParamField>
+
+<ParamField path="total_size" type="list[float] | None" default="None">
+  Bounding box half-extents `[x, y, z]`. Used for placement sampling and offset calculation.
+</ParamField>
+
+<ParamField path="geoms" type="list[ET.Element]" required>
+  List of geom XML elements to include in the body. Use `robosuite.utils.mjcf_utils.new_geom()` to create them.
+</ParamField>
+
+<ParamField path="joints" type="list[dict] | str | None" default='"default"'>
+  Top-level joint specification. Use `"default"` for a free joint.
+</ParamField>
+
+## XML objects
+
+Pre-authored objects are loaded from XML asset files. Robosuite ships several ready-to-use `MujocoXMLObject` subclasses:
+
+```python
+from robosuite.models.objects import (
+    CanObject, BottleObject, MilkObject, BreadObject, CerealObject,
+    SquareNutObject, RoundNutObject, DoorObject, PlateWithHoleObject,
+)
+
+can = CanObject(name="can0", joints=[{"type": "free"}])
+```
+
+These objects have hand-crafted collision and visual meshes stored in `robosuite/models/assets/objects/`.
+
+## Adding objects to the world
+
+The standard way to add objects to a simulation is through `Task.merge_objects()`. When building a custom environment, you typically place objects in `_load_model()`:
+
+```python
+from robosuite.models.objects.primitive import BoxObject
+from robosuite.models.tasks import ManipulationTask
+
+# Create objects
+obj = BoxObject(name="cube", size=[0.02, 0.02, 0.02], rgba=[1, 0, 0, 1])
+
+# Task merges all objects into the scene XML
+task = ManipulationTask(
+    mujoco_arena=arena,
+    mujoco_robots=robot_models,
+    mujoco_objects=[obj],
+)
+
+# Access the MjModel
+mj_model = task.get_model(mode="mujoco")
+```
+
+When you need to position an object before merging, set the position on the XML element returned by `get_obj()`:
+
+```python
+from robosuite.utils.mjcf_utils import array_to_string
+
+obj_xml = obj.get_obj()
+obj_xml.set("pos", array_to_string([0.0, 0.0, 0.9]))
+task.worldbody.append(obj_xml)
+```
+
+<Warning>
+Always call `task.merge_assets(obj)` before appending `obj.get_obj()` manually. Without the asset merge, textures and materials referenced by the object will be missing from the compiled model.
+</Warning>
+
+## ObjectPositionSampler
+
+Position samplers randomize object placements at the start of each episode. They are used inside environment `_reset_internal()` methods to prevent policy overfitting to fixed object positions.
+
+### UniformRandomSampler
+
+Samples object positions uniformly within a rectangular region on a surface.
+
+```python
+from robosuite.utils.placement_samplers import UniformRandomSampler
+
+sampler = UniformRandomSampler(
+    name="ObjectSampler",
+    mujoco_objects=obj,
+    x_range=[-0.1, 0.1],
+    y_range=[-0.1, 0.1],
+    rotation=None,          # random rotation around z-axis
+    ensure_object_boundary_in_range=True,
+    ensure_valid_placement=True,
+    reference_pos=np.array([0, 0, 0.8]),   # table surface z
+    z_offset=0.01,
+)
+object_placements = sampler.sample()
+```
+
+<ParamField path="name" type="str" required>
+  Name for this sampler.
+</ParamField>
+
+<ParamField path="mujoco_objects" type="MujocoObject | list[MujocoObject]" required>
+  Object(s) to sample positions for.
+</ParamField>
+
+<ParamField path="x_range" type="list[float]" default="[0, 0]">
+  `[min, max]` range for x-axis displacement from `reference_pos`.
+</ParamField>
+
+<ParamField path="y_range" type="list[float]" default="[0, 0]">
+  `[min, max]` range for y-axis displacement from `reference_pos`.
+</ParamField>
+
+<ParamField path="rotation" type="float | list[float] | None" default="None">
+  Fixed rotation (radians) or `[min, max]` rotation range around the z-axis. `None` samples uniformly over `[0, 2π]`.
+</ParamField>
+
+<ParamField path="ensure_object_boundary_in_range" type="bool" default="True">
+  When `True`, shrinks the sampling range to ensure the object's full footprint stays within bounds.
+</ParamField>
+
+<ParamField path="reference_pos" type="np.ndarray" default="np.zeros(3)">
+  World-frame position around which placements are sampled. Typically the table surface center.
+</ParamField>
+
+<ParamField path="z_offset" type="float" default="0.0">
+  Additional height offset above `reference_pos`. Use a small positive value (e.g. `0.01`) to avoid spawning objects partially inside the surface.
+</ParamField>
+
+### SequentialCompositeSampler
+
+Chains multiple samplers, ensuring each sampler avoids placing objects on top of already-placed ones.
+
+```python
+from robosuite.utils.placement_samplers import SequentialCompositeSampler, UniformRandomSampler
+
+composite_sampler = SequentialCompositeSampler(name="MultiObjectSampler")
+composite_sampler.append_sampler(
+    UniformRandomSampler(
+        name="SamplerA",
+        mujoco_objects=obj_a,
+        x_range=[-0.15, 0.0],
+        y_range=[-0.1, 0.1],
+        reference_pos=np.array([0, 0, 0.8]),
+        z_offset=0.01,
+    )
+)
+composite_sampler.append_sampler(
+    UniformRandomSampler(
+        name="SamplerB",
+        mujoco_objects=obj_b,
+        x_range=[0.0, 0.15],
+        y_range=[-0.1, 0.1],
+        reference_pos=np.array([0, 0, 0.8]),
+        z_offset=0.01,
+    )
+)
+
+placements = composite_sampler.sample()
+```

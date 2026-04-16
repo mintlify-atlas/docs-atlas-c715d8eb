@@ -1,0 +1,135 @@
+---
+title: "Add a Custom or Third-Party Controller"
+description: "Learn how to subclass CompositeController, register it with robosuite, implement joint action logic, and load it via a JSON config file."
+---
+
+Robosuite's controller system is extensible: you can subclass an existing composite controller, register it by name, implement your own joint-level action policy, and load it through a JSON config — all without modifying core robosuite code. This tutorial uses the bundled `WholeBodyMinkIK` example to walk through each step.
+
+The example lives in `robosuite/examples/third_party_controller/`. Run it with:
+
+```bash
+pip install mink
+python robosuite/examples/third_party_controller/teleop_mink.py
+```
+
+## Overview of the registration system
+
+Robosuite maintains a global dict of composite controllers (`REGISTERED_COMPOSITE_CONTROLLERS_DICT`). Any class decorated with `@register_composite_controller` is automatically added to this dict under the key given by the class's `name` attribute. The JSON config's `"type"` field selects which registered controller to instantiate at runtime.
+
+## Steps
+
+<Steps>
+  <Step title="Subclass a composite controller and register it">
+    Import the base class that best matches your controller's scope. For whole-body control, subclass `WholeBody`. Decorate the class with `@register_composite_controller` and set the `name` class attribute to a unique string.
+
+    ```python
+    # robosuite/examples/third_party_controller/mink_controller.py
+    from robosuite.controllers.composite.composite_controller import WholeBody
+    from robosuite.controllers.registry import register_composite_controller
+
+    @register_composite_controller
+    class WholeBodyMinkIK(WholeBody):
+        name = "WHOLE_BODY_MINK_IK"
+    ```
+
+    The `name` value must exactly match the `"type"` field you set in the JSON config (step 5).
+  </Step>
+
+  <Step title="Implement the joint action policy">
+    The key method to override for `WholeBody` subclasses is `joint_action_policy`. Assign an IK solver or any other policy object in `__init__`, and robosuite's control loop will call it each timestep to produce joint-level targets for the underlying part controllers.
+
+    ```python
+    @register_composite_controller
+    class WholeBodyMinkIK(WholeBody):
+        name = "WHOLE_BODY_MINK_IK"
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.joint_action_policy = IKSolverMink(...)
+    ```
+
+    `IKSolverMink` (defined in the same file) wraps the `mink` library to solve for joint angles that achieve a desired end-effector pose. Replace it with your own solver as needed.
+  </Step>
+
+  <Step title="Import the class before creating the environment">
+    The `@register_composite_controller` decorator only runs when Python imports the module. Import your controller class anywhere before calling `robosuite.make()` or constructing the environment, so the decorator has a chance to register it.
+
+    ```python
+    # teleop_mink.py
+    from robosuite.examples.third_party_controller.mink_controller import WholeBodyMinkIK
+    ```
+
+    After this import, `"WHOLE_BODY_MINK_IK"` is available as a controller type throughout the session.
+  </Step>
+
+  <Step title="Write the controller JSON config">
+    Create a JSON file that sets `"type"` to match your controller's `name`, then add any controller-specific configuration under `"composite_controller_specific_configs"` and per-part controller configs as needed.
+
+    ```json
+    {
+        "type": "WHOLE_BODY_MINK_IK",
+        "composite_controller_specific_configs": {
+            "ik_solver": "mink",
+            "nullspace_joints": ["torso_1", "torso_2"]
+        },
+        "body_parts_controller_configs": {
+            "right": {
+                "type": "OSC_POSE",
+                "input_max": 1,
+                "input_min": -1,
+                "output_max": 0.05,
+                "output_min": -0.05,
+                "kp": 150,
+                "damping_ratio": 1,
+                "impedance_mode": "fixed",
+                "control_delta": true
+            }
+        }
+    }
+    ```
+
+    The full GR1 example config is at `robosuite/examples/third_party_controller/default_mink_ik_gr1.json`.
+  </Step>
+
+  <Step title="Load your controller when creating the environment">
+    Pass the path to your JSON config (or the config dict) as `controller_configs` when calling `robosuite.make()`:
+
+    ```python
+    import json
+    import robosuite as suite
+    from robosuite.examples.third_party_controller.mink_controller import WholeBodyMinkIK
+
+    with open("robosuite/examples/third_party_controller/default_mink_ik_gr1.json") as f:
+        controller_config = json.load(f)
+
+    env = suite.make(
+        env_name="Lift",
+        robots="GR1ArmsOnly",
+        controller_configs=controller_config,
+        has_renderer=True,
+        has_offscreen_renderer=False,
+        use_camera_obs=False,
+    )
+    ```
+  </Step>
+</Steps>
+
+## Custom controller checklist
+
+<AccordionGroup>
+  <Accordion title="Required: register before environment creation">
+    The module containing your `@register_composite_controller` class must be imported before `robosuite.make()` or environment `__init__` is called. A missing import is the most common source of `KeyError: unknown controller type` errors.
+  </Accordion>
+
+  <Accordion title="Required: match 'type' to class name exactly">
+    The `"type"` field in your JSON config is matched case-sensitively against the class's `name` attribute. `"WHOLE_BODY_MINK_IK"` and `"whole_body_mink_ik"` are different keys.
+  </Accordion>
+
+  <Accordion title="Recommended: subclass the narrowest applicable base">
+    Robosuite provides `WholeBody`, `HybridMobileBase`, and lower-level part controller bases. Subclass the most specific one that matches your control scope to inherit the largest amount of pre-built plumbing.
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+Third-party controllers are not validated against robosuite's internal safety limits unless you explicitly call the parent class's action scaling and clipping logic. Review `WholeBody.run_controller()` to understand what safety logic you inherit versus what you must re-implement.
+</Warning>

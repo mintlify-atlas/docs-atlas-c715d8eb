@@ -1,0 +1,60 @@
+---
+title: "Modeling Architecture: Environments by Design"
+description: "Learn how robosuite's Modeling APIs compose robots, objects, and arenas into MuJoCo simulations through a layered, modular architecture."
+---
+
+Robosuite organizes its APIs into two categories: **Modeling APIs** for defining simulation environments in a modular, programmatic way, and **Simulation APIs** for interfacing with external inputs such as policies and I/O devices. The Modeling APIs let you compose robot models, object models, and arenas into a single MJCF XML scene; the MuJoCo engine then instantiates that scene into a live `Environment` that your policies and controllers interact with at runtime.
+
+## How the layers fit together
+
+A simulation model is defined by a `Task` object, which acts as the top-level compositor. A `Task` holds:
+
+- One or more **RobotModel** instances — each robot's kinematic structure, joints, and (optionally) gripper
+- Zero or more **MujocoObject** instances — objects the robot manipulates, either loaded from XML assets or generated procedurally
+- A single **Arena** instance — the physical workspace, including the floor, walls, tables, bins, or any other environment fixture
+
+The `Task` class merges these constituents into a single MJCF element tree. That tree is passed to the `mujoco` Python library, which compiles it into an `MjModel` object for the simulation runtime.
+
+```
+Modeling APIs                    Simulation APIs
+─────────────────────────────    ──────────────────────────────
+RobotModel ──┐                   Environment
+ObjectModel ─┼──► Task ──► MjModel ──► MjData ──► Observations
+Arena ───────┘                   Controllers ◄── Policy / Device
+```
+
+## Modeling APIs vs. Simulation APIs
+
+| Concern | Modeling APIs | Simulation APIs |
+|---|---|---|
+| Purpose | Define and compose the scene | Run and observe the simulation |
+| Entry point | `Task`, `Arena`, `RobotModel`, `MujocoObject` | `Environment` (Gym-style) |
+| Output | MJCF XML / `MjModel` | Observations, rewards, step transitions |
+| Customization | Add robots, objects, arenas | Add controllers, sensors, reward functions |
+
+The Modeling APIs are invoked once at environment construction time. The Simulation APIs are called repeatedly during each episode — `env.reset()`, `env.step(action)`, `env.render()`.
+
+## MJCF composition
+
+Robosuite uses MuJoCo's [MJCF XML format](https://mujoco.readthedocs.io/en/latest/XMLreference.html) throughout. Each model class wraps an XML element tree and exposes helper methods for attaching child models, setting joint attributes, and placing objects. When `Task.merge_robot()`, `Task.merge_arena()`, and `Task.merge_objects()` are called, the individual element trees are merged into one complete scene description before being handed to the engine.
+
+<Note>
+You do not need to write XML by hand. All positioning, attachment, and naming is handled by the Python model classes. The XML layer is managed for you.
+</Note>
+
+## Modeling sub-systems
+
+<CardGroup cols={2}>
+  <Card title="Robot and gripper models" icon="robot" href="/modeling/robot-model">
+    Learn how `RobotModel`, `ManipulatorModel`, `GripperModel`, and `RobotBaseModel` represent robots and their end-effectors.
+  </Card>
+  <Card title="Object models" icon="cube" href="/modeling/object-model">
+    Understand `MujocoObject`, primitive generators, `CompositeObject`, and placement samplers for scene objects.
+  </Card>
+  <Card title="Arenas" icon="table" href="/modeling/arena">
+    See how `Arena` subclasses define workspaces — tables, bins, pegs, and more — including camera placement.
+  </Card>
+  <Card title="Build a custom environment" icon="hammer" href="/tutorials/add-environment">
+    Walk through creating a complete tabletop manipulation environment from scratch using the Modeling APIs.
+  </Card>
+</CardGroup>

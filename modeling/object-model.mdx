@@ -1,0 +1,115 @@
+---
+title: "Object Models and Procedural Generation"
+description: "Learn how MujocoObject, primitive generators, CompositeObject, and placement samplers define and position manipulable objects in robosuite scenes."
+---
+
+Robosuite's object modeling layer provides two complementary ways to add manipulable objects to a simulation: loading them from pre-authored XML asset files, or generating them procedurally at construction time using Python APIs. Both approaches produce `MujocoObject` instances that can be merged into a `Task` alongside robots and arenas.
+
+## MujocoObject base class
+
+`MujocoObject` is the catch-all base class for every simulation object. It manages the object's MJCF element tree, exposes named geoms, sites, and sensors, and handles prefix-based naming to prevent collisions when multiple objects of the same type are added to a scene.
+
+Key methods and properties:
+
+| Member | Description |
+|---|---|
+| `get_obj()` | Return the root MJCF element for this object, ready to append to a worldbody |
+| `merge_assets(world)` | Copy any asset definitions (meshes, textures) into the world model |
+| `important_geoms` | Dict of named geom groups used for contact detection |
+| `important_sites` | Dict of named sites used for grasp pose and sensor placement |
+| `exclude_from_prefixing(attr)` | Prevent a specific attribute from being prefixed during merge |
+
+## Loading objects from XML: MujocoXMLObject
+
+`MujocoXMLObject` reads an object definition from an XML file. All pre-authored objects in robosuite — cans, bottles, doors, nuts, and more — are `MujocoXMLObject` subclasses:
+
+```python
+from robosuite.models.objects import CanObject, DoorObject, SquareNutObject
+
+can = CanObject(name="can")
+door = DoorObject(name="door")
+nut = SquareNutObject(name="square_nut")
+```
+
+Full list of built-in XML objects: `BottleObject`, `CanObject`, `LemonObject`, `MilkObject`, `BreadObject`, `CerealObject`, `SquareNutObject`, `RoundNutObject`, `PlateWithHoleObject`, `DoorObject`, plus visual-only variants (`MilkVisualObject`, `BreadVisualObject`, `CerealVisualObject`, `CanVisualObject`).
+
+## Primitive objects: MujocoGeneratedObject
+
+Primitive objects are generated entirely from Python, without any XML asset file. They are ideal for quick prototyping and procedurally varied scenes.
+
+| Class | Shape | Required args |
+|---|---|---|
+| `BallObject` | Sphere | `name`, `size` (list of 1 radius) |
+| `BoxObject` | Rectangular box | `name`, `size` (list of 3 half-extents) |
+| `CylinderObject` | Cylinder | `name`, `size` (list of radius, half-height) |
+| `CapsuleObject` | Capsule | `name`, `size` (list of radius, half-height) |
+
+All accept optional `rgba`, `material`, `density`, `friction`, and `solref` arguments.
+
+```python
+from robosuite.models.objects import BallObject
+from robosuite.utils.mjcf_utils import new_joint
+
+# Create a ball object and get its MJCF element
+sphere = BallObject(
+    name="sphere",
+    size=[0.04],
+    rgba=[0, 0.5, 0.5, 1],
+).get_obj()
+
+# Set initial position and append to the worldbody
+sphere.set('pos', '1.0 0 1.0')
+world.worldbody.append(sphere)
+```
+
+## Composite objects: CompositeObject
+
+`CompositeObject` builds complex, multi-body objects by assembling primitive geoms into a single MJCF subtree. Use it when you need articulated or multi-part objects that cannot be expressed as a single geom.
+
+Built-in composite objects include:
+
+- `HammerObject` — hammer with head, handle, and nail
+- `PotWithHandlesObject` — pot body with two attached handles
+- `HollowCylinderObject` — open-ended tube
+- `ConeObject` — tapered cone shape
+- `HookFrame` — L-shaped hook structure
+- `Bin` — open rectangular container
+- `Lid` — flat cap for bin-style objects
+- `StandWithMount` — vertical post with attachment point
+
+```python
+from robosuite.models.objects import HammerObject
+
+hammer = HammerObject(name="hammer")
+hammer_elem = hammer.get_obj()
+hammer_elem.set('pos', '0.5 0 1.2')
+world.worldbody.append(hammer_elem)
+```
+
+## Placement samplers
+
+When building an environment, you typically want objects placed at randomized positions within a bounded region rather than fixed coordinates. Robosuite provides `ObjectPositionSampler` (and its concrete subclasses) for this purpose.
+
+The `placement_initializer` is a sampler that is called on each `env.reset()` to assign fresh object poses. The most common subclass is `UniformRandomSampler`, which draws positions from a uniform distribution over a rectangular region:
+
+```python
+from robosuite.utils.placement_samplers import UniformRandomSampler
+
+placement_initializer = UniformRandomSampler(
+    name="ObjectSampler",
+    mujoco_objects=sphere,
+    x_range=[-0.1, 0.1],
+    y_range=[-0.1, 0.1],
+    rotation=None,          # random rotation around z if set to a range
+    ensure_object_boundary_in_range=False,
+    ensure_valid_placement=True,
+    reference_pos=[0.5, 0, 0.8],
+    z_offset=0.01,
+)
+```
+
+Pass this sampler to your environment class constructor via the `placement_initializer` keyword argument. The environment calls `placement_initializer.sample()` at reset time and sets each object's initial pose accordingly.
+
+<Note>
+`ensure_valid_placement=True` runs a simple collision check to prevent objects from spawning inside one another or the table surface. Disable it only if you control placement tightly through other means.
+</Note>

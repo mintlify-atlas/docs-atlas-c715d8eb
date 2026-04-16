@@ -1,0 +1,265 @@
+---
+title: "Robosuite Simulation Environments and Manipulation Tasks"
+description: "Robosuite environments define manipulation tasks backed by MuJoCo physics. Create and configure single-arm and two-arm tasks via robosuite.make()."
+---
+
+Environments are the primary API surface in robosuite. Each environment represents a robot manipulation task backed by the MuJoCo physics engine and exposes a standard gym-style interface — `reset()`, `step()`, `action_spec` — that any agent can interact with. Robosuite ships 11 environments covering single-arm and two-arm tasks, all configurable through a single `robosuite.make()` call.
+
+## Creating an environment
+
+Use `robosuite.make()` to instantiate any environment. The function accepts the task name and a set of keyword arguments that control rendering, observations, control frequency, and reward shaping.
+
+<CodeGroup>
+
+```python On-screen visualization
+import robosuite
+from robosuite.controllers import load_composite_controller_config
+
+controller_config = load_composite_controller_config(controller="BASIC")
+
+env = robosuite.make(
+    "TwoArmLift",
+    robots=["Sawyer", "Panda"],             # load a Sawyer robot and a Panda robot
+    gripper_types="default",                # use default grippers per robot arm
+    controller_configs=controller_config,   # arms via OSC, other parts via JOINT_POSITION/JOINT_VELOCITY
+    env_configuration="opposed",            # arms face each other
+    has_renderer=True,                      # on-screen rendering
+    render_camera="frontview",              # visualize the "frontview" camera
+    has_offscreen_renderer=False,           # no off-screen rendering
+    control_freq=20,                        # 20 hz control for applied actions
+    horizon=200,                            # each episode terminates after 200 steps
+    use_object_obs=False,                   # no observations needed
+    use_camera_obs=False,                   # no observations needed
+)
+```
+
+```python Low-dimensional RL
+import robosuite
+from robosuite.controllers import load_composite_controller_config
+
+controller_config = load_composite_controller_config(controller="BASIC")
+
+env = robosuite.make(
+    "TwoArmLift",
+    robots=["Sawyer", "Panda"],
+    gripper_types="default",
+    controller_configs=controller_config,
+    env_configuration="opposed",
+    has_renderer=False,                     # no on-screen rendering
+    has_offscreen_renderer=False,           # no off-screen rendering
+    control_freq=20,
+    horizon=200,
+    use_object_obs=True,                    # provide object observations to agent
+    use_camera_obs=False,                   # don't provide image observations to agent
+    reward_shaping=True,                    # use a dense reward signal for learning
+)
+```
+
+```python Pixel-based RL
+import robosuite
+from robosuite.controllers import load_composite_controller_config
+
+controller_config = load_composite_controller_config(controller="BASIC")
+
+env = robosuite.make(
+    "TwoArmLift",
+    robots=["Sawyer", "Panda"],
+    gripper_types="default",
+    controller_configs=controller_config,
+    env_configuration="opposed",
+    has_renderer=False,                     # no on-screen rendering
+    has_offscreen_renderer=True,            # off-screen rendering needed for image obs
+    control_freq=20,
+    horizon=200,
+    use_object_obs=False,                   # don't provide object observations to agent
+    use_camera_obs=True,                    # provide image observations to agent
+    camera_names="agentview",              # use "agentview" camera for observations
+    camera_heights=84,                      # image height
+    camera_widths=84,                       # image width
+    reward_shaping=True,                    # use a dense reward signal for learning
+)
+```
+
+</CodeGroup>
+
+### Key parameters
+
+| Parameter | Description |
+|---|---|
+| `robots` | Robot arm(s) to instantiate, e.g. `"Panda"` or `["Sawyer", "Panda"]` |
+| `gripper_types` | Gripper per arm. `"default"` uses each robot's built-in gripper |
+| `controller_configs` | Controller config dict from `load_composite_controller_config()` |
+| `env_configuration` | Two-arm layout: `"opposed"` (facing) or `"parallel"` (side by side) |
+| `has_renderer` | Enable the on-screen MuJoCo viewer |
+| `has_offscreen_renderer` | Enable off-screen rendering (required for `use_camera_obs=True`) |
+| `control_freq` | Action frequency in Hz |
+| `horizon` | Episode length in timesteps |
+| `use_object_obs` | Include task-specific object state in observations |
+| `use_camera_obs` | Include camera image observations |
+| `reward_shaping` | Use dense (shaped) reward instead of sparse binary reward |
+| `placement_initializer` | Custom `ObjectPositionSampler` for object start positions |
+
+## Interacting with an environment
+
+All robosuite environments follow the standard gym-style loop:
+
+```python
+import numpy as np
+
+def get_policy_action(obs):
+    # a trained policy could be used here, but we choose a random action
+    low, high = env.action_spec
+    return np.random.uniform(low, high)
+
+# reset the environment to prepare for a rollout
+obs = env.reset()
+
+done = False
+ret = 0.0
+while not done:
+    action = get_policy_action(obs)          # use observation to decide on an action
+    obs, reward, done, _ = env.step(action)  # play action
+    ret += reward
+print("rollout completed with return {}".format(ret))
+```
+
+## Observations
+
+Robosuite observations are dictionaries keyed by modality. Entries ending in `*-state` are concatenations of all observations in that modality.
+
+| Key | Shape | Description |
+|---|---|---|
+| `robot0_proprio-state` | `(N,)` | Arm joint positions (sin/cos encoded), velocities, end-effector pose, gripper state |
+| `object-state` | `(N,)` | Task-specific object poses, handle positions, gripper-to-object distances |
+| `{camera_name}_image` | `(H, W, 3)` | RGB frame from the named camera |
+| `{camera_name}_depth` | `(H, W)` | Depth frame from the named camera |
+| `image-state` | `(N,)` | Stacked image observations (disabled by default; toggle in `macros.py`) |
+
+<Note>
+Image arrays follow MuJoCo's native OpenGL convention ("flipped") by default. Set `IMAGE_CONVENTION` in `macros.py` to `"opencv"` for the unflipped convention.
+</Note>
+
+## Rewards and termination
+
+Each environment implements a `reward()` method. The reward type is controlled by the `reward_shaping` argument:
+
+- **Sparse**: A nonzero reward only when `_check_success()` returns `True`.
+- **Dense (shaped)**: A continuously-valued signal designed to be non-negative and non-decreasing along successful trajectories.
+
+Episodes always run for exactly `horizon` timesteps regardless of whether the task is completed. The following example shows the reward function for the `Lift` task:
+
+```python
+def reward(self, action=None):
+    reward = 0.0
+
+    # sparse completion reward
+    if self._check_success():
+        reward = 2.25
+
+    # use a shaping reward
+    elif self.reward_shaping:
+
+        # reaching reward
+        dist = self._gripper_to_target(
+            gripper=self.robots[0].gripper, target=self.cube.root_body,
+            target_type="body", return_distance=True
+        )
+        reaching_reward = 1 - np.tanh(10.0 * dist)
+        reward += reaching_reward
+
+        # grasping reward
+        if self._check_grasp(gripper=self.robots[0].gripper, object_geoms=self.cube):
+            reward += 0.25
+
+    # Scale reward if requested
+    if self.reward_scale is not None:
+        reward *= self.reward_scale / 2.25
+
+    return reward
+```
+
+## Task catalog
+
+<CardGroup cols={2}>
+  <Card title="Single-arm tasks" icon="hand">
+    Seven tasks designed for a single robot arm on a tabletop workspace.
+  </Card>
+  <Card title="Two-arm tasks" icon="hands">
+    Four cooperative tasks requiring coordination between two robot arms.
+  </Card>
+</CardGroup>
+
+### Single-arm tasks
+
+<AccordionGroup>
+  <Accordion title="Lift">
+    A cube is placed on the tabletop in front of a single robot arm. The robot must lift the cube above a height threshold. Cube location is randomized each episode.
+
+    **Class**: `robosuite.Lift`
+  </Accordion>
+  <Accordion title="Stack">
+    Two cubes are placed on the tabletop. The robot must place one cube on top of the other. Both cube locations are randomized each episode.
+
+    **Class**: `robosuite.Stack`
+  </Accordion>
+  <Accordion title="PickPlace">
+    Four objects are placed in a bin in front of the robot. Four containers are positioned beside the bin. The robot must place each object into its corresponding container. Easier single-object variants are also available.
+
+    **Class**: `robosuite.PickPlace`
+  </Accordion>
+  <Accordion title="NutAssembly">
+    A square peg and a round peg are mounted on the tabletop. The robot must fit a square nut onto the square peg and a round nut onto the round peg. Single nut-and-peg variants are also available.
+
+    **Class**: `robosuite.NutAssembly`
+  </Accordion>
+  <Accordion title="Door">
+    A door with a handle is mounted in free space. The robot must turn the handle and open the door. Door location is randomized each episode.
+
+    **Class**: `robosuite.Door`
+  </Accordion>
+  <Accordion title="Wipe">
+    A whiteboard surface with random markings is placed in front of the robot arm, which has a whiteboard eraser attached. The robot must wipe all markings from the surface.
+
+    **Class**: `robosuite.Wipe`
+  </Accordion>
+  <Accordion title="ToolHang">
+    A tool must be hung on a rack. This is one of the most challenging single-arm tasks, requiring precise manipulation of a thin tool.
+
+    **Class**: `robosuite.ToolHang`
+  </Accordion>
+</AccordionGroup>
+
+### Two-arm tasks
+
+<AccordionGroup>
+  <Accordion title="TwoArmLift">
+    A large pot with two handles is placed on the table. Both robots must simultaneously grasp a handle each and lift the pot above a height threshold while keeping it level.
+
+    **Class**: `robosuite.TwoArmLift`
+  </Accordion>
+  <Accordion title="TwoArmPegInHole">
+    One robot holds a board with a square hole; the other holds a peg. The two arms must coordinate to insert the peg into the hole. Initial arm configurations are randomized.
+
+    **Class**: `robosuite.TwoArmPegInHole`
+  </Accordion>
+  <Accordion title="TwoArmHandover">
+    A hammer is placed on a narrow table. The arm closer to the hammer must pick it up and hand it to the other arm.
+
+    **Class**: `robosuite.TwoArmHandover`
+  </Accordion>
+  <Accordion title="TwoArmTransport">
+    A two-robot transport task requiring coordinated movement of an object across the workspace.
+
+    **Class**: `robosuite.TwoArmTransport`
+  </Accordion>
+</AccordionGroup>
+
+## Task model internals
+
+Every environment owns an MJCF model assembled in `_load_model()`. The model is an instance of the `Task` class, which composes:
+
+- **Arena**: Workspace geometry (table, bins, cameras) defined in XML.
+- **RobotModel**: MuJoCo model for each robot arm.
+- **ObjectModel**: Physical objects loaded into the simulation.
+
+Object start positions are sampled by a `placement_initializer` (default: `UniformRandomSampler`) each time `env.reset()` is called.

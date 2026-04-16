@@ -1,0 +1,286 @@
+---
+title: "Controller Configuration API Reference"
+description: "API reference for loading composite and part controller configs, the controller config JSON schema, and ALL_PART_CONTROLLERS / ALL_COMPOSITE_CONTROLLERS."
+---
+
+robosuite's controller system is split into two layers. *Part controllers* handle individual body segments (arm, gripper, base). *Composite controllers* coordinate multiple part controllers and define how the action vector is split across body parts. You configure both layers through JSON files or Python dicts and load them with the helper functions below.
+
+```python
+from robosuite.controllers import (
+    load_composite_controller_config,
+    load_part_controller_config,
+    ALL_PART_CONTROLLERS,
+    ALL_COMPOSITE_CONTROLLERS,
+)
+```
+
+---
+
+## Available controllers
+
+### `ALL_PART_CONTROLLERS`
+
+Set of valid part controller type strings:
+
+| Key | Description |
+|---|---|
+| `"JOINT_VELOCITY"` | Joint velocity control |
+| `"JOINT_TORQUE"` | Direct joint torque control |
+| `"JOINT_POSITION"` | Joint position control |
+| `"OSC_POSITION"` | Operational Space Control — position only |
+| `"OSC_POSE"` | Operational Space Control — position + orientation |
+| `"IK_POSE"` | Inverse Kinematics — position + orientation (requires PyBullet) |
+
+### `ALL_COMPOSITE_CONTROLLERS`
+
+Set of valid composite controller type strings registered via `@register_composite_controller`:
+
+| Key | Class | Description |
+|---|---|---|
+| `"BASIC"` | `CompositeController` | Default: coordinates arm + gripper part controllers |
+| `"HYBRID_MOBILE_BASE"` | `HybridMobileBase` | Arm + mobile base with independent control modes |
+| `"WHOLE_BODY_IK"` | `WholeBodyIK` | IK-based whole-body control for mobile manipulators |
+
+Additional composite controllers from external packages are automatically registered when imported.
+
+---
+
+## `load_composite_controller_config()`
+
+Loads a composite controller configuration and returns it as a dict.
+
+```python
+# Load a robot's default composite controller config
+config = load_composite_controller_config(robot="panda")
+
+# Load a named built-in composite controller
+config = load_composite_controller_config(controller="BASIC")
+
+# Load from a custom JSON file
+config = load_composite_controller_config(controller="/path/to/my_controller.json")
+```
+
+<ParamField path="controller" type="string">
+  Name of a built-in composite controller (e.g. `"BASIC"`, `"HYBRID_MOBILE_BASE"`) or an absolute path to a `.json` config file. When `None`, `robot` must be provided.
+</ParamField>
+
+<ParamField path="robot" type="string">
+  Robot name used to locate the default config at `controllers/config/robots/default_{robot}.json`. Ignored when `controller` is set.
+</ParamField>
+
+**Returns** `dict` — the composite controller configuration.
+
+**Raises** `FileNotFoundError` if the config file cannot be located.
+
+---
+
+## `load_part_controller_config()`
+
+Loads a single part controller configuration from disk.
+
+```python
+# Load a built-in default part controller
+osc_config = load_part_controller_config(default_controller="OSC_POSE")
+
+# Load a custom part controller config
+custom_config = load_part_controller_config(custom_fpath="/path/to/osc_custom.json")
+```
+
+<ParamField path="custom_fpath" type="string">
+  Absolute path to a custom controller `.json` file.
+</ParamField>
+
+<ParamField path="default_controller" type="string">
+  Name of a built-in part controller. Must be one of the keys in `ALL_PART_CONTROLLERS`. Overrides `custom_fpath` when provided.
+</ParamField>
+
+**Returns** `dict` — the part controller configuration.
+
+---
+
+## Composite controller config schema
+
+A composite controller config is a JSON object with a `type` key and a `body_parts` block containing per-part configs.
+
+```json
+{
+  "type": "BASIC",
+  "body_parts": {
+    "right": {
+      "type": "OSC_POSE",
+      "input_max": 1,
+      "input_min": -1,
+      "output_max": [0.05, 0.05, 0.05, 0.5, 0.5, 0.5],
+      "output_min": [-0.05, -0.05, -0.05, -0.5, -0.5, -0.5],
+      "kp": 150,
+      "damping_ratio": 1,
+      "impedance_mode": "fixed",
+      "kp_limits": [0, 300],
+      "damping_ratio_limits": [0, 10],
+      "position_limits": null,
+      "orientation_limits": null,
+      "uncouple_pos_ori": true,
+      "input_type": "delta",
+      "input_ref_frame": "base",
+      "interpolation": null,
+      "ramp_ratio": 0.2,
+      "gripper": {"type": "GRIP"}
+    }
+  }
+}
+```
+
+### Top-level keys
+
+<ParamField path="type" type="string" required>
+  Composite controller type. Must be one of the keys in `ALL_COMPOSITE_CONTROLLERS` (e.g. `"BASIC"`).
+</ParamField>
+
+<ParamField path="body_parts" type="object" required>
+  Dict mapping body-part names (`"right"`, `"left"`, `"base"`, `"torso"`) to individual part controller config objects.
+</ParamField>
+
+---
+
+### Part controller config schema
+
+The following parameters apply to all part controllers. Some are relevant only to specific controller types (noted in the description).
+
+<ParamField path="type" type="string" required>
+  Part controller type. One of: `"OSC_POSE"`, `"OSC_POSITION"`, `"IK_POSE"`, `"JOINT_POSITION"`, `"JOINT_VELOCITY"`, `"JOINT_TORQUE"`.
+</ParamField>
+
+<ParamField path="interpolation" type="string | null" default="null">
+  Interpolation method applied to commanded setpoints before the controller executes. `"linear"` enables a `LinearInterpolator` ramp; `null` disables interpolation.
+</ParamField>
+
+<ParamField path="ramp_ratio" type="number" default="0.2">
+  Fraction of the inter-policy interval used for the interpolation ramp. Only relevant when `interpolation` is `"linear"`.
+</ParamField>
+
+<ParamField path="input_min" type="number | number[]" default="-1">
+  Minimum raw action value(s) expected from the policy. Scalar or per-dimension array. Used with `input_max` to normalise the policy output.
+</ParamField>
+
+<ParamField path="input_max" type="number | number[]" default="1">
+  Maximum raw action value(s) expected from the policy.
+</ParamField>
+
+<ParamField path="output_min" type="number | number[]">
+  Lower bound(s) of the controller's output range. For `OSC_POSE` this is `[-0.05, -0.05, -0.05, -0.5, -0.5, -0.5]` (metres/radians per step).
+</ParamField>
+
+<ParamField path="output_max" type="number | number[]">
+  Upper bound(s) of the controller's output range. Policy actions are linearly mapped from `[input_min, input_max]` to `[output_min, output_max]`.
+</ParamField>
+
+<ParamField path="kp" type="number" default="150">
+  Proportional gain used by impedance-based controllers (`OSC_*`, `JOINT_POSITION`). Larger values produce stiffer, faster responses.
+</ParamField>
+
+<ParamField path="damping_ratio" type="number" default="1">
+  Damping ratio for the impedance controller. A value of `1` gives critically damped behaviour. `impedance_mode: "fixed"` keeps this constant; variable modes allow the policy to modulate it.
+</ParamField>
+
+<ParamField path="kp_limits" type="number[]" default="[0, 300]">
+  `[min, max]` clamp applied to `kp` when `impedance_mode` is `"variable_kp"` or `"variable"`.
+</ParamField>
+
+<ParamField path="damping_ratio_limits" type="number[]" default="[0, 10]">
+  `[min, max]` clamp applied to the damping ratio in variable impedance modes.
+</ParamField>
+
+<ParamField path="impedance_mode" type="string" default="fixed">
+  Impedance parameterisation mode. Options:
+  - `"fixed"` — `kp` and `damping_ratio` are constant.
+  - `"variable_kp"` — policy can modulate `kp` via extra action dimensions.
+  - `"variable"` — policy can modulate both `kp` and `damping_ratio`.
+</ParamField>
+
+<ParamField path="input_type" type="string" default="delta">
+  Interpretation of the action input. `"delta"` means the action is a small incremental command; `"absolute"` means the action is a target setpoint. Applies to `OSC_*` and `JOINT_POSITION` controllers.
+</ParamField>
+
+<ParamField path="input_ref_frame" type="string" default="base">
+  Reference frame for interpreting end-effector delta actions. `"base"` uses the robot's base frame; `"world"` uses the world frame. Only used by `OSC_*` controllers.
+</ParamField>
+
+<ParamField path="uncouple_pos_ori" type="boolean" default="true">
+  When `True`, the `OSC_POSE` controller decouples positional and orientational components of the operational space controller, improving accuracy for combined motions.
+</ParamField>
+
+---
+
+## Using a custom config file
+
+<Steps>
+  <Step title="Create a JSON config">
+    Copy a default config from `robosuite/controllers/config/default/parts/` and modify the parameters you want to change.
+
+    ```json my_osc_pose.json
+    {
+      "type": "OSC_POSE",
+      "input_max": 1,
+      "input_min": -1,
+      "output_max": [0.1, 0.1, 0.1, 0.5, 0.5, 0.5],
+      "output_min": [-0.1, -0.1, -0.1, -0.5, -0.5, -0.5],
+      "kp": 200,
+      "damping_ratio": 1,
+      "impedance_mode": "fixed",
+      "kp_limits": [0, 300],
+      "damping_ratio_limits": [0, 10],
+      "position_limits": null,
+      "orientation_limits": null,
+      "uncouple_pos_ori": true,
+      "input_type": "delta",
+      "input_ref_frame": "base",
+      "interpolation": null,
+      "ramp_ratio": 0.2,
+      "gripper": {"type": "GRIP"}
+    }
+    ```
+  </Step>
+  <Step title="Build a composite config dict">
+    Wrap the part config in a composite config dict (or load a robot default and override the arm).
+
+    ```python
+    from robosuite.controllers import load_composite_controller_config, load_part_controller_config
+    import copy
+
+    # Start from the Panda default composite config
+    composite_config = load_composite_controller_config(robot="panda")
+
+    # Replace the right arm part config with a custom file
+    part_config = load_part_controller_config(custom_fpath="/path/to/my_osc_pose.json")
+    composite_config["body_parts"]["right"] = part_config
+    composite_config["body_parts"]["right"]["gripper"] = {"type": "GRIP"}
+    ```
+  </Step>
+  <Step title="Pass to robosuite.make()">
+    ```python
+    import robosuite as suite
+
+    env = suite.make(
+        "Lift",
+        robots="Panda",
+        controller_configs=composite_config,
+    )
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  When using `load_part_controller_config()` to build a composite config manually, you must add a `"gripper"` sub-key to each arm part config (`{"type": "GRIP"}`) or the gripper controller will fail to initialise.
+</Warning>
+
+---
+
+## Backward compatibility
+
+In robosuite ≤ 1.4.1 the old `controller_configs` format passed a part controller dict directly (without a `"body_parts"` wrapper). robosuite ≥ 1.5 auto-detects this format and converts it via `refactor_composite_controller_config()`, so existing configs continue to work.
+
+```python
+# Old format (robosuite <= 1.4.1) — still accepted
+old_config = load_part_controller_config(default_controller="OSC_POSE")
+env = suite.make("Lift", robots="Panda", controller_configs=old_config)
+```

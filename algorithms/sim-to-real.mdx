@@ -1,0 +1,232 @@
+---
+title: "Sim-to-Real Transfer with Domain Randomization"
+description: "Close the sim-to-real gap using robosuite's visual, dynamics, and sensor randomization tools to train policies that transfer to physical robots."
+---
+
+Policies trained purely in simulation often fail on physical robots because the simulator does not perfectly capture real-world visual appearance, contact dynamics, or sensor noise. Domain randomization addresses this by exposing the policy to a wide distribution of simulated conditions during training, so the real world appears as just another sample from that distribution. Robosuite provides modular tools covering three axes of randomization: visual appearance, physical dynamics, and sensor behavior.
+
+## Visual randomization
+
+Randomizing the visual environment during training is one of the most effective techniques for achieving robust sim-to-real transfer. Robosuite provides three `Modder` classes for controlling different aspects of the rendered scene:
+
+<AccordionGroup>
+  <Accordion title="CameraModder — field of view and pose">
+    Controls camera intrinsics and extrinsics, including field of view and 6-DOF pose. Useful for training policies that remain robust to camera mounting variations on a physical robot.
+
+    ```python
+    from robosuite.utils.mjmod import CameraModder
+    import numpy as np
+
+    modder = CameraModder(sim=env.sim, random_state=np.random.RandomState(0))
+    modder.randomize()  # randomizes all cameras in the scene
+    ```
+  </Accordion>
+  <Accordion title="TextureModder — material and texture appearance">
+    Controls the visual appearance of objects in the scene, including texture patterns, RGB colors, and material reflectance properties. Supports rgb, checker, noise, and gradient texture variations.
+
+    ```python
+    from robosuite.utils.mjmod import TextureModder
+    import numpy as np
+
+    modder = TextureModder(sim=env.sim, random_state=np.random.RandomState(0))
+    modder.randomize()  # randomizes all geom textures and materials
+    ```
+  </Accordion>
+  <Accordion title="LightingModder — light sources and shadows">
+    Controls light source positions, directions, and photometric properties (specular, ambient, diffuse), as well as whether individual lights are active. Shadows and highlights shift significantly with lighting changes.
+
+    ```python
+    from robosuite.utils.mjmod import LightingModder
+    import numpy as np
+
+    modder = LightingModder(sim=env.sim, random_state=np.random.RandomState(0))
+    modder.randomize()  # randomizes all lights in the scene
+    ```
+  </Accordion>
+</AccordionGroup>
+
+Each modder can be called directly to override specific values, or its `randomize()` method can be used to apply perturbations every simulation step.
+
+## Dynamics randomization
+
+MuJoCo simplifies real-world physics to achieve real-time simulation speeds. Parameters such as friction, damping, and contact constraints are approximations that do not fully capture real hardware behavior. The `DynamicsModder` class lets you selectively perturb these parameters at runtime.
+
+Parameters are organized into four groups corresponding to MuJoCo's XML element hierarchy:
+
+<AccordionGroup>
+  <Accordion title="Opt (global) parameters">
+    | Parameter | Description |
+    |---|---|
+    | `density` | Density of the simulation medium (e.g., air) |
+    | `viscosity` | Viscosity of the simulation medium (e.g., air) |
+  </Accordion>
+  <Accordion title="Body parameters">
+    | Parameter | Description |
+    |---|---|
+    | `position` | `(x, y, z)` position of the body relative to its parent body |
+    | `quaternion` | `(qw, qx, qy, qz)` orientation relative to its parent body |
+    | `inertia` | `(ixx, iyy, izz)` diagonal components of the inertia matrix |
+    | `mass` | Scalar mass of the body |
+  </Accordion>
+  <Accordion title="Geom parameters">
+    | Parameter | Description |
+    |---|---|
+    | `friction` | `(sliding, torsional, rolling)` friction values |
+    | `solref` | `(timeconst, dampratio)` contact solver reference values |
+    | `solimp` | `(dmin, dmax, width, midpoint, power)` contact solver impedance values |
+  </Accordion>
+  <Accordion title="Joint parameters">
+    | Parameter | Description |
+    |---|---|
+    | `stiffness` | Joint stiffness |
+    | `frictionloss` | Friction loss at the joint |
+    | `damping` | Joint damping |
+    | `armature` | Gear inertia (reflected inertia) for the joint |
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+The modder includes sanity checks that prevent nonsensical configurations — for example, adding damping or friction loss to a free joint, or setting non-zero stiffness on a joint that is normally unconstrained.
+</Note>
+
+### DynamicsModder example
+
+The following example shows how to selectively read and modify the cube's mass and friction values at runtime, then restore the original defaults:
+
+```python
+import robosuite as suite
+from robosuite.utils.mjmod import DynamicsModder
+import numpy as np
+
+# Create environment and modder
+env = suite.make("Lift", robots="Panda")
+modder = DynamicsModder(sim=env.sim, random_state=np.random.RandomState(5))
+
+# Define function for easy printing
+cube_body_id = env.sim.model.body_name2id(env.cube.root_body)
+cube_geom_ids = [env.sim.model.geom_name2id(geom) for geom in env.cube.contact_geoms]
+
+def print_params():
+    print(f"cube mass: {env.sim.model.body_mass[cube_body_id]}")
+    print(f"cube frictions: {env.sim.model.geom_friction[cube_geom_ids]}")
+    print()
+
+# Print out initial parameter values
+print("INITIAL VALUES")
+print_params()
+
+# Modify the cube's properties
+modder.mod(env.cube.root_body, "mass", 5.0)                      # make the cube really heavy
+for geom_name in env.cube.contact_geoms:
+    modder.mod(geom_name, "friction", [2.0, 0.2, 0.04])          # greatly increase the friction
+modder.update()                                                   # make sure the changes propagate in sim
+
+# Print out modified parameter values
+print("MODIFIED VALUES")
+print_params()
+
+# We can also restore defaults (original values) at any time
+modder.restore_defaults()
+
+# Print out restored initial parameter values
+print("RESTORED VALUES")
+print_params()
+```
+
+## Sensor randomization
+
+By default, MuJoCo sensors are deterministic and delay-free — an unrealistic assumption for physical hardware. Robosuite's `Observable` API models realistic sensor behavior by composing three stages: a `sensor` function that reads ground-truth data, a `corrupter` function that adds noise, and a `filter` function for post-processing. Each observable also has its own `sampling_rate` and `delayer` that simulate sensors running at frequencies different from the control loop.
+
+All observable components can be modified at runtime via `env.modify_observable(...)`.
+
+### Observable ringbuffer example
+
+A common use case is keeping track of sensor readings at a higher frequency than the policy control rate. The `filter` function can be used to accumulate these high-frequency samples:
+
+```python
+import robosuite as suite
+import numpy as np
+from robosuite.utils.buffers import RingBuffer
+
+# Create env instance
+control_freq = 10
+env = suite.make(
+    "Lift",
+    robots="Panda",
+    has_offscreen_renderer=False,
+    use_camera_obs=False,
+    control_freq=control_freq,
+)
+
+# Define a ringbuffer to store joint position values
+buffer = RingBuffer(dim=env.robots[0].robot_model.dof, length=10)
+
+# Create a function that we'll use as the "filter" for the joint position Observable
+# This is a pass-through operation, but we record the value every time it gets called
+# As per the Observables API, this should take in an arbitrary numeric and return the same type / shape
+def filter_fcn(corrupted_value):
+    # Record the inputted value
+    buffer.push(corrupted_value)
+    # Return this value (no-op performed)
+    return corrupted_value
+
+# Now, let's enable the joint position Observable with this filter function
+env.modify_observable(
+    observable_name="robot0_joint_pos",
+    attribute="filter",
+    modifier=filter_fcn,
+)
+
+# Let's also increase the sampling rate to showcase the Observable's ability to update multiple times per env step
+obs_sampling_freq = control_freq * 4
+env.modify_observable(
+    observable_name="robot0_joint_pos",
+    attribute="sampling_rate",
+    modifier=obs_sampling_freq,
+)
+
+# Take a single environment step with positive joint velocity actions
+action = np.ones(env.robots[0].robot_model.dof) * 1.0
+env.step(action)
+
+# Now we can analyze what values were recorded
+np.set_printoptions(precision=2)
+print(f"\nPolicy Frequency: {control_freq}, Observable Sampling Frequency: {obs_sampling_freq}")
+print(f"Number of recorded samples after 1 policy step: {buffer._size}\n")
+for i in range(buffer._size):
+    print(f"Recorded value {i}: {buffer.buf[i]}")
+```
+
+For more detail on the Observable API, see the [sensors page](/modules/sensors).
+
+## DomainRandomizationWrapper
+
+For training runs that need randomization applied automatically, `DomainRandomizationWrapper` composes all four modders and applies them on every reset or at a configurable step interval:
+
+```python
+import robosuite as suite
+from robosuite.wrappers import DomainRandomizationWrapper
+
+env = suite.make("Lift", robots="Panda", has_offscreen_renderer=True, use_camera_obs=True)
+
+env = DomainRandomizationWrapper(
+    env,
+    seed=42,
+    randomize_color=True,
+    randomize_camera=True,
+    randomize_lighting=True,
+    randomize_dynamics=True,
+    randomize_on_reset=True,    # randomize domain at the start of each episode
+    randomize_every_n_steps=1,  # also randomize every step
+)
+
+obs = env.reset()
+for _ in range(200):
+    obs, reward, done, info = env.step(env.action_space.sample())
+    if done:
+        obs = env.reset()
+```
+
+<Tip>
+Set `randomize_every_n_steps=0` and `randomize_on_reset=True` to apply a new random domain once per episode rather than every step. This is the standard setting for most domain randomization experiments.
+</Tip>

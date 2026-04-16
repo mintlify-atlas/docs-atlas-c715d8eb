@@ -1,0 +1,141 @@
+---
+title: "Build a Custom Robosuite Environment"
+description: "Step-by-step tutorial: compose a MuJoCo tabletop manipulation environment from scratch using robosuite's Modeling APIs for robots, arenas, and objects."
+---
+
+Robosuite's Modeling APIs let you compose a complete MuJoCo simulation from individual building blocks — a world container, a robot, an arena, and objects — without writing any XML by hand. This tutorial walks through each step, ending with a running simulation loop.
+
+For a broader look at how these pieces fit together, see the [Modeling Architecture](/modeling/overview) overview. To see full environment implementations, browse the [robosuite environments source](https://github.com/ARISE-Initiative/robosuite/tree/master/robosuite/environments).
+
+<Steps>
+  <Step title="Create the world">
+    All MuJoCo object definitions live in an XML tree. `MujocoWorldBase` is the top-level container that holds that tree and provides a `merge()` method for adding robots, arenas, and objects into it.
+
+    ```python
+    from robosuite.models import MujocoWorldBase
+
+    world = MujocoWorldBase()
+    ```
+  </Step>
+
+  <Step title="Create and configure the robot">
+    Instantiate a robot model by importing its class from `robosuite.models.robots`. Then use `gripper_factory` to attach a gripper and `set_base_xpos` to position the robot in world space before merging it into the world.
+
+    ```python
+    from robosuite.models.robots import Panda
+    from robosuite.models.grippers import gripper_factory
+
+    mujoco_robot = Panda()
+
+    # Attach a gripper to the robot's end-effector
+    gripper = gripper_factory('PandaGripper')
+    mujoco_robot.add_gripper(gripper)
+
+    # Place the robot at the world origin and merge it in
+    mujoco_robot.set_base_xpos([0, 0, 0])
+    world.merge(mujoco_robot)
+    ```
+
+    <Tip>
+    Call `add_gripper()` before `set_base_xpos()` so the gripper's geometry is included when the robot's bounding box is computed.
+    </Tip>
+  </Step>
+
+  <Step title="Create the table arena">
+    `TableArena` creates a flat table surface and a floor plane. Use `set_origin` to shift the table so its edge is the correct distance in front of the robot, then merge it into the world.
+
+    ```python
+    from robosuite.models.arenas import TableArena
+
+    mujoco_arena = TableArena()
+    mujoco_arena.set_origin([0.8, 0, 0])
+    world.merge(mujoco_arena)
+    ```
+
+    The `[0.8, 0, 0]` offset places the table 0.8 m forward along the x-axis from the robot base. Adjust this value to match your robot's reach envelope.
+  </Step>
+
+  <Step title="Add an object to the scene">
+    Use one of the primitive object classes to create a manipulable object. Call `.get_obj()` to retrieve its MJCF element, set its initial position, then append it directly to the world's `worldbody`.
+
+    ```python
+    from robosuite.models.objects import BallObject
+
+    sphere = BallObject(
+        name="sphere",
+        size=[0.04],
+        rgba=[0, 0.5, 0.5, 1],
+    ).get_obj()
+
+    sphere.set('pos', '1.0 0 1.0')
+    world.worldbody.append(sphere)
+    ```
+
+    <Note>
+    The position `'1.0 0 1.0'` places the ball 1 m forward and 1 m above the world origin, which puts it on the table surface given the `set_origin([0.8, 0, 0])` offset above. Adjust based on your `table_full_size` and `set_origin` values.
+    </Note>
+  </Step>
+
+  <Step title="Compile the model and run the simulation">
+    Call `world.get_model(mode="mujoco")` to compile the composed MJCF tree into an `MjModel` object. From there, use the standard `mujoco` Python API to create `MjData` and step the simulation.
+
+    ```python
+    import mujoco
+
+    model = world.get_model(mode="mujoco")
+    data = mujoco.MjData(model)
+
+    while data.time < 1:
+        mujoco.mj_step(model, data)
+    ```
+
+    This runs one second of physics at full speed (no rendering). To add a viewer, wrap the loop with `mujoco.viewer.launch_passive(model, data)`.
+  </Step>
+</Steps>
+
+## Complete example
+
+```python
+import mujoco
+from robosuite.models import MujocoWorldBase
+from robosuite.models.robots import Panda
+from robosuite.models.grippers import gripper_factory
+from robosuite.models.arenas import TableArena
+from robosuite.models.objects import BallObject
+
+# Step 1: world container
+world = MujocoWorldBase()
+
+# Step 2: robot with gripper
+mujoco_robot = Panda()
+gripper = gripper_factory('PandaGripper')
+mujoco_robot.add_gripper(gripper)
+mujoco_robot.set_base_xpos([0, 0, 0])
+world.merge(mujoco_robot)
+
+# Step 3: arena
+mujoco_arena = TableArena()
+mujoco_arena.set_origin([0.8, 0, 0])
+world.merge(mujoco_arena)
+
+# Step 4: object
+sphere = BallObject(
+    name="sphere",
+    size=[0.04],
+    rgba=[0, 0.5, 0.5, 1],
+).get_obj()
+sphere.set('pos', '1.0 0 1.0')
+world.worldbody.append(sphere)
+
+# Step 5: compile and simulate
+model = world.get_model(mode="mujoco")
+data = mujoco.MjData(model)
+while data.time < 1:
+    mujoco.mj_step(model, data)
+```
+
+## Next steps
+
+- Explore the [robosuite environments source](https://github.com/ARISE-Initiative/robosuite/tree/master/robosuite/environments) to see how full task environments subclass `RobotEnv` and wire in reward functions, observations, and placement samplers.
+- See the [Object Models](/modeling/object-model) page for composite and XML-loaded objects.
+- See the [Arenas](/modeling/arena) page for the full list of available workspace layouts.
